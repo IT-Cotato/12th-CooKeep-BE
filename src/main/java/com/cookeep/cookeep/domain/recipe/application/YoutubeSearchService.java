@@ -1,5 +1,6 @@
 package com.cookeep.cookeep.domain.recipe.application;
 
+import com.cookeep.cookeep.common.logging.ExternalApiErrors;
 import com.cookeep.cookeep.domain.recipe.dto.YoutubeReferenceDto;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,10 +63,7 @@ public class YoutubeSearchService {
         return Flux.fromIterable(searchQueries)
                 .flatMap(query ->
                         searchSingleVideo(query)
-                                .onErrorResume(e -> {
-                                    log.warn("유튜브 검색 실패 (검색어: '{}', 원인: {})", query, describeError(e));
-                                    return Mono.empty();
-                                })
+                                .onErrorResume(e -> logSearchFailureAndSkip(query, e))
                 )
                 .collectList()
                 .block();
@@ -80,13 +78,17 @@ public class YoutubeSearchService {
         return Flux.fromIterable(searchQueries)
                 .flatMap(query ->
                         searchSingleVideo(query)
-                                .onErrorResume(e -> {
-                                    log.warn("유튜브 검색 실패 (검색어: '{}', 원인: {})", query, describeError(e));
-                                    return Mono.empty();
-                                })
+                                .onErrorResume(e -> logSearchFailureAndSkip(query, e))
                 )
                 .collectList()
                 .toFuture();
+    }
+
+    // 유튜브 검색 실패는 레시피 응답을 막지 않고 건너뛰므로 ERROR가 아닌 WARN으로, 실패 1건당 한 줄만 남긴다.
+    // 원인을 알 수 있도록 상태코드와 응답 바디(API 키 마스킹)를 함께 기록한다.
+    private Mono<YoutubeReferenceDto> logSearchFailureAndSkip(String query, Throwable e) {
+        log.warn("유튜브 검색 실패, 건너뜀 (검색어: '{}', 원인: {})", query, ExternalApiErrors.describe(e));
+        return Mono.empty();
     }
 
     // --- 내부 메서드 ---
@@ -137,8 +139,8 @@ public class YoutubeSearchService {
                 .retryWhen(Retry.backoff(MAX_API_RETRY_ATTEMPTS, RETRY_BACKOFF)
                         .filter(this::isRetriableApiError)
                         .doBeforeRetry(signal -> log.warn("유튜브 API 재시도 (검색어: '{}', 시도: {})",
-                                query, signal.totalRetries() + 1)))
-                .doOnError(e -> log.error("YouTube API 호출 최종 실패 (검색어: '{}', 원인: {})", query, describeError(e)));
+                                query, signal.totalRetries() + 1)));
+        // 최종 실패 로그는 searchVideos*의 onErrorResume에서 한 번만 남긴다 (중복 기록 방지)
     }
 
     // 재시도 대상 판별: 타임아웃 / 5xx / 네트워크 오류만 재시도, 4xx나 파싱 오류는 재시도하지 않음
@@ -215,17 +217,9 @@ public class YoutubeSearchService {
                     .build();
 
         } catch (Exception e) {
-            log.error("유튜브 응답 파싱 실패 (검색어: '{}')", searchQuery, e);
+            log.warn("유튜브 응답 파싱 실패 (검색어: '{}', 원인: {}, response={})",
+                    searchQuery, ExternalApiErrors.describe(e), ExternalApiErrors.sanitize(responseBody));
             return null;
         }
-    }
-
-    // 예외 객체 전체(toString/스택트레이스)를 로그에 남기지 않기 위한 안전한 요약 정보 추출
-    // URI 쿼리 파라미터(API 키 등) 노출 방지 목적 - 예외 타입과 HTTP 상태코드만 기록
-    private String describeError(Throwable e) {
-        if (e instanceof WebClientResponseException wcre) {
-            return e.getClass().getSimpleName() + " status=" + wcre.getStatusCode().value();
-        }
-        return e.getClass().getSimpleName();
     }
 }
