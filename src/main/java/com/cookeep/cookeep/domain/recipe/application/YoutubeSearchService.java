@@ -138,6 +138,8 @@ public class YoutubeSearchService {
                 .timeout(YOUTUBE_TIMEOUT)
                 .retryWhen(Retry.backoff(MAX_API_RETRY_ATTEMPTS, RETRY_BACKOFF)
                         .filter(this::isRetriableApiError)
+                        // 재시도 소진 시 RetryExhaustedException 대신 원래 예외를 던져, 실패 로그에 상태코드·바디가 남게 한다
+                        .onRetryExhaustedThrow((spec, signal) -> signal.failure())
                         .doBeforeRetry(signal -> log.warn("유튜브 API 재시도 (검색어: '{}', 시도: {})",
                                 query, signal.totalRetries() + 1)));
         // 최종 실패 로그는 searchVideos*의 onErrorResume에서 한 번만 남긴다 (중복 기록 방지)

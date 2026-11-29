@@ -69,6 +69,9 @@ public class GeminiService {
                         Retry.backoff(3, Duration.ofSeconds(2))
                                 .maxBackoff(Duration.ofSeconds(5))
                                 .filter(this::isRetryableError)
+                                // 재시도를 다 써도 RetryExhaustedException으로 감싸지 않고 원래 예외(5xx, 타임아웃)를 그대로 던진다.
+                                // 감싸면 아래 onErrorMap(WebClientResponseException)에 걸리지 않아 상태코드·바디 대신 스택트레이스가 찍힌다.
+                                .onRetryExhaustedThrow((spec, signal) -> signal.failure())
                                 .doBeforeRetry(retrySignal ->
                                         log.warn("Gemini 재시도 중 - attempt={}, cause={}",
                                                 retrySignal.totalRetries() + 1,
