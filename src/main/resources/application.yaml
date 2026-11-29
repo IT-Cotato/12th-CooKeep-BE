@@ -85,7 +85,6 @@ aws:
     secret-key: ${AWS_SECRET_KEY}
 logging:
   level:
-    org.springframework.security: DEBUG
     org.hibernate.SQL_SLOW: INFO
 
 sms:
