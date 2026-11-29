@@ -66,6 +66,7 @@ public class YoutubeSearchService {
                                 .onErrorResume(e -> logSearchFailureAndSkip(query, e))
                 )
                 .collectList()
+                .contextCapture()
                 .block();
     }
 
@@ -81,6 +82,8 @@ public class YoutubeSearchService {
                                 .onErrorResume(e -> logSearchFailureAndSkip(query, e))
                 )
                 .collectList()
+                // 요청 스레드의 MDC(traceId)를 넘겨, Netty 스레드에서 찍히는 로그에도 traceId가 붙게 한다
+                .contextCapture()
                 .toFuture();
     }
 

@@ -94,7 +94,9 @@ public class GeminiService {
                             }
                             return new AppException(ErrorCode.AI_SERVER_FAILED);
                         }
-                );
+                )
+                // 요청 스레드의 MDC(traceId)를 Reactor 컨텍스트로 넘겨, Netty 스레드에서 찍히는 로그에도 traceId가 붙게 한다
+                .contextCapture();
     }
 
     // 외부 API 실패 원인(상태코드 + 응답 바디)은 여기서 WARN 한 줄로 남기고,
