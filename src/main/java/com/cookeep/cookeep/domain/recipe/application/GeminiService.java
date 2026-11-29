@@ -61,18 +61,8 @@ public class GeminiService {
                 )
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(requestBody)
+                // 4xx/5xx는 기본 WebClientResponseException으로 받는다 (상태코드와 응답 바디가 함께 담김)
                 .retrieve()
-                .onStatus(
-                        status -> status.is5xxServerError(),
-                        clientResponse -> clientResponse.bodyToMono(String.class)
-                                .flatMap(body -> Mono.error(
-                                        new WebClientResponseException(
-                                                clientResponse.statusCode().value(),
-                                                "Gemini 5xx error: " + body,
-                                                null, null, null
-                                        )
-                                ))
-                )
                 .bodyToMono(String.class)
                 .timeout(Duration.ofSeconds(120))
                 .retryWhen(
