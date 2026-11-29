@@ -44,12 +44,9 @@ public class GeminiService {
 
     // 공통 WebClient 호출 로직
     private Mono<GeminiRecipeResponseDto> callGeminiApi(String prompt, GeminiRecipeRequestDto requestBody) {
-        log.info("========== Gemini 요청 시작 ==========");
-        log.info("Gemini model = {}", model);
-        log.info("Prompt length = {}", prompt.length());
+        log.info("Gemini 요청 시작 - model={}, promptLength={}", model, prompt.length());
         log.debug("Prompt 내용 = \n{}", prompt);
-
-        log.info("Gemini requestBody 생성 완료");
+        long startedAt = System.currentTimeMillis();
 
         return webClient.post()
                 .uri(uriBuilder -> uriBuilder
@@ -75,8 +72,8 @@ public class GeminiService {
                                                 retrySignal.failure().getMessage())
                                 )
                 ).doOnNext(response -> {
-                    log.info("Gemini API 응답 수신 완료");
-                    log.info("Gemini raw response = {}", response);
+                    log.info("Gemini 응답 수신 - {}ms", System.currentTimeMillis() - startedAt);
+                    log.debug("Gemini raw response = {}", response);
                 })
                 .map(this::parseResponse) // 여기서 AppException(파싱/검증 실패)이 던져지면 그대로 아래 onErrorMap을 타지 않고 통과함
                 .onErrorMap(WebClientResponseException.class, this::mapWebClientError)
@@ -175,7 +172,7 @@ public class GeminiService {
                         .trim();
             }
 
-            log.info("[Gemini Parsed JSON]\n{}", rawText);
+            log.debug("[Gemini Parsed JSON]\n{}", rawText);
 
             GeminiRecipeResponseDto result = objectMapper.readValue(rawText, GeminiRecipeResponseDto.class);
 
