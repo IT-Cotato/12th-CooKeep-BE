@@ -102,6 +102,10 @@ public class GeminiService {
         if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
             return new AppException(ErrorCode.AI_RATE_LIMIT_EXCEEDED);
         }
+        if (status == HttpStatus.PAYMENT_REQUIRED.value()) {
+            // 구글은 402에도 status 문자열을 RESOURCE_EXHAUSTED(429와 동일)로 보내므로 HTTP 코드로 구분한다
+            return new AppException(ErrorCode.AI_PAYMENT_REQUIRED);
+        }
         return new AppException(ErrorCode.AI_SERVER_FAILED);
     }
 
