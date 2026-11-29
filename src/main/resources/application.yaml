@@ -84,6 +84,9 @@ aws:
     access-key: ${AWS_ACCESS_KEY}
     secret-key: ${AWS_SECRET_KEY}
 logging:
+  pattern:
+    # 레벨 옆에 요청 단위 traceId 출력 (TraceIdFilter가 MDC에 넣음, 요청 밖 로그는 '-')
+    level: "%5p [%X{traceId:--}]"
   level:
     org.hibernate.SQL_SLOW: INFO
 
