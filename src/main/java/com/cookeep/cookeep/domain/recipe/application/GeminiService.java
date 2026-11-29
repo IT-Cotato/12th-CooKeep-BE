@@ -2,6 +2,7 @@ package com.cookeep.cookeep.domain.recipe.application;
 
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
+import com.cookeep.cookeep.common.logging.ExternalApiErrors;
 import com.cookeep.cookeep.domain.recipe.dto.GeminiRecipeRequestDto;
 import com.cookeep.cookeep.domain.recipe.dto.GeminiRecipeResponseDto;
 import com.cookeep.cookeep.domain.recipe.dto.IngredientDetailDto;
@@ -16,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
@@ -25,6 +27,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -67,9 +70,9 @@ public class GeminiService {
                                 .maxBackoff(Duration.ofSeconds(5))
                                 .filter(this::isRetryableError)
                                 .doBeforeRetry(retrySignal ->
-                                        log.warn("Gemini 재시도 중... attempt={}, cause={}",
+                                        log.warn("Gemini 재시도 중 - attempt={}, cause={}",
                                                 retrySignal.totalRetries() + 1,
-                                                retrySignal.failure().getMessage())
+                                                ExternalApiErrors.describe(retrySignal.failure()))
                                 )
                 ).doOnNext(response -> {
                     log.info("Gemini 응답 수신 - {}ms", System.currentTimeMillis() - startedAt);
@@ -80,18 +83,25 @@ public class GeminiService {
                 .onErrorMap(
                         ex -> !(ex instanceof AppException), // 이미 AppException으로 매핑된 건 다시 감싸지 않음
                         ex -> {
-                            log.error("Gemini API 호출 실패", ex);
+                            if (ex instanceof TimeoutException || ex instanceof WebClientRequestException) {
+                                // 원인이 분명한 타임아웃·네트워크 오류는 스택트레이스 없이 한 줄로
+                                log.warn("Gemini API 호출 실패 - {}", ExternalApiErrors.describe(ex));
+                            } else {
+                                log.warn("Gemini API 호출 중 예상치 못한 예외", ex);
+                            }
                             return new AppException(ErrorCode.AI_SERVER_FAILED);
                         }
                 );
     }
 
+    // 외부 API 실패 원인(상태코드 + 응답 바디)은 여기서 WARN 한 줄로 남기고,
+    // 요청 실패 자체의 ERROR는 GlobalExceptionHandler가 요청 경계에서 한 번만 남긴다.
     private Throwable mapWebClientError(WebClientResponseException e) {
-        if (e.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
-            log.error("Gemini 429 Rate Limit 발생 - 응답 바디: {}", e.getResponseBodyAsString());
+        int status = e.getStatusCode().value();
+        log.warn("Gemini API 호출 실패 - {}", ExternalApiErrors.describe(e));
+        if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
             return new AppException(ErrorCode.AI_RATE_LIMIT_EXCEEDED);
         }
-        log.error("Gemini API 호출 실패 - status={}", e.getStatusCode(), e);
         return new AppException(ErrorCode.AI_SERVER_FAILED);
     }
 
@@ -184,7 +194,9 @@ public class GeminiService {
         } catch (AppException e) {
             throw e;
         } catch (Exception e) {
-            log.error("응답 파싱 실패", e);
+            // 파싱 실패 원인은 스택트레이스보다 실제 응답 내용이 중요하므로 응답 앞부분을 함께 남긴다
+            log.warn("Gemini 응답 파싱 실패 - {}, response={}",
+                    ExternalApiErrors.describe(e), ExternalApiErrors.sanitize(responseBody));
             throw new AppException(ErrorCode.AI_RESPONSE_PARSE_FAILED);
         }
     }
@@ -296,7 +308,7 @@ public class GeminiService {
     }
 
     private boolean isRetryableError(Throwable e) {
-        if (e instanceof java.util.concurrent.TimeoutException) {
+        if (e instanceof TimeoutException) {
             return true;
         }
         if (e instanceof WebClientResponseException webEx) {
