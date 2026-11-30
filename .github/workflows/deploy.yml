@@ -61,6 +61,8 @@ jobs:
             docker run -d \
               --name cookeep \
               --restart unless-stopped \
+              --log-opt max-size=50m \
+              --log-opt max-file=10 \
               --network cookeep-network \
               -p 8080:8080 \
               -e TZ=Asia/Seoul \
@@ -136,9 +138,12 @@ jobs:
             docker pull ${{ secrets.DOCKER_USERNAME }}/cookeep:dev
             docker stop cookeep || true
             docker rm cookeep || true
+            # 운영과 동일: 자동 재기동 + 로그 파일 최대 500MB 상한
             docker run -d \
               --name cookeep \
               --restart unless-stopped \
+              --log-opt max-size=50m \
+              --log-opt max-file=10 \
               -p 8080:8080 \
               -e "JAVA_TOOL_OPTIONS=-Xmx400m -Xms256m" \
               -e TZ=Asia/Seoul \
