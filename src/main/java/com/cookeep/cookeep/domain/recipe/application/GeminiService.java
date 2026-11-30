@@ -201,6 +201,10 @@ public class GeminiService {
             return result;
 
         } catch (AppException e) {
+            // 형식 검증 실패(텍스트 없음, 필수 필드 누락)도 Gemini가 실제로 보낸 내용을 남긴다
+            // (응답 전문은 DEBUG라 운영에서는 이 로그가 유일한 단서)
+            log.warn("Gemini 응답 검증 실패 - {}, response={}",
+                    e.getErrorCode().getCode(), ExternalApiErrors.sanitize(responseBody));
             throw e;
         } catch (Exception e) {
             // 파싱 실패 원인은 스택트레이스보다 실제 응답 내용이 중요하므로 응답 앞부분을 함께 남긴다
