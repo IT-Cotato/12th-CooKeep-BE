@@ -60,6 +60,7 @@ jobs:
             docker rm cookeep || true
             docker run -d \
               --name cookeep \
+              --restart unless-stopped \
               --network cookeep-network \
               -p 8080:8080 \
               -e TZ=Asia/Seoul \
@@ -137,6 +138,7 @@ jobs:
             docker rm cookeep || true
             docker run -d \
               --name cookeep \
+              --restart unless-stopped \
               -p 8080:8080 \
               -e "JAVA_TOOL_OPTIONS=-Xmx400m -Xms256m" \
               -e TZ=Asia/Seoul \
