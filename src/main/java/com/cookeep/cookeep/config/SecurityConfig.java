@@ -13,6 +13,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import com.cookeep.cookeep.common.logging.TraceIdFilter;
 import com.cookeep.cookeep.domain.user.application.AuthSessionStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -45,6 +46,8 @@ public class SecurityConfig {
 		));
 		config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		config.setAllowedHeaders(List.of("*"));
+		// 프론트가 응답의 traceId를 읽을 수 있도록 노출 (장애 제보 시 traceId로 바로 검색)
+		config.setExposedHeaders(List.of(TraceIdFilter.TRACE_ID_HEADER));
 		config.setAllowCredentials(true);
 
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

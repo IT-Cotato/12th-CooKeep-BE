@@ -2,6 +2,7 @@ package com.cookeep.cookeep.domain.recipe.application;
 
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
+import com.cookeep.cookeep.common.logging.ExternalApiErrors;
 import com.cookeep.cookeep.domain.recipe.dto.GeminiRecipeRequestDto;
 import com.cookeep.cookeep.domain.recipe.dto.GeminiRecipeResponseDto;
 import com.cookeep.cookeep.domain.recipe.dto.IngredientDetailDto;
@@ -16,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
@@ -25,6 +27,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -44,12 +47,9 @@ public class GeminiService {
 
     // 공통 WebClient 호출 로직
     private Mono<GeminiRecipeResponseDto> callGeminiApi(String prompt, GeminiRecipeRequestDto requestBody) {
-        log.info("========== Gemini 요청 시작 ==========");
-        log.info("Gemini model = {}", model);
-        log.info("Prompt length = {}", prompt.length());
+        log.info("Gemini 요청 시작 - model={}, promptLength={}", model, prompt.length());
         log.debug("Prompt 내용 = \n{}", prompt);
-
-        log.info("Gemini requestBody 생성 완료");
+        long startedAt = System.currentTimeMillis();
 
         return webClient.post()
                 .uri(uriBuilder -> uriBuilder
@@ -61,50 +61,56 @@ public class GeminiService {
                 )
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(requestBody)
+                // 4xx/5xx는 기본 WebClientResponseException으로 받는다 (상태코드와 응답 바디가 함께 담김)
                 .retrieve()
-                .onStatus(
-                        status -> status.is5xxServerError(),
-                        clientResponse -> clientResponse.bodyToMono(String.class)
-                                .flatMap(body -> Mono.error(
-                                        new WebClientResponseException(
-                                                clientResponse.statusCode().value(),
-                                                "Gemini 5xx error: " + body,
-                                                null, null, null
-                                        )
-                                ))
-                )
                 .bodyToMono(String.class)
                 .timeout(Duration.ofSeconds(120))
                 .retryWhen(
                         Retry.backoff(3, Duration.ofSeconds(2))
                                 .maxBackoff(Duration.ofSeconds(5))
                                 .filter(this::isRetryableError)
+                                // 재시도를 다 써도 RetryExhaustedException으로 감싸지 않고 원래 예외(5xx, 타임아웃)를 그대로 던진다.
+                                // 감싸면 아래 onErrorMap(WebClientResponseException)에 걸리지 않아 상태코드·바디 대신 스택트레이스가 찍힌다.
+                                .onRetryExhaustedThrow((spec, signal) -> signal.failure())
                                 .doBeforeRetry(retrySignal ->
-                                        log.warn("Gemini 재시도 중... attempt={}, cause={}",
+                                        log.warn("Gemini 재시도 중 - attempt={}, cause={}",
                                                 retrySignal.totalRetries() + 1,
-                                                retrySignal.failure().getMessage())
+                                                ExternalApiErrors.describe(retrySignal.failure()))
                                 )
                 ).doOnNext(response -> {
-                    log.info("Gemini API 응답 수신 완료");
-                    log.info("Gemini raw response = {}", response);
+                    log.info("Gemini 응답 수신 - {}ms", System.currentTimeMillis() - startedAt);
+                    log.debug("Gemini raw response = {}", response);
                 })
                 .map(this::parseResponse) // 여기서 AppException(파싱/검증 실패)이 던져지면 그대로 아래 onErrorMap을 타지 않고 통과함
                 .onErrorMap(WebClientResponseException.class, this::mapWebClientError)
                 .onErrorMap(
                         ex -> !(ex instanceof AppException), // 이미 AppException으로 매핑된 건 다시 감싸지 않음
                         ex -> {
-                            log.error("Gemini API 호출 실패", ex);
+                            if (ex instanceof TimeoutException || ex instanceof WebClientRequestException) {
+                                // 원인이 분명한 타임아웃·네트워크 오류는 스택트레이스 없이 한 줄로
+                                log.warn("Gemini API 호출 실패 - {}", ExternalApiErrors.describe(ex));
+                            } else {
+                                log.warn("Gemini API 호출 중 예상치 못한 예외", ex);
+                            }
                             return new AppException(ErrorCode.AI_SERVER_FAILED);
                         }
-                );
+                )
+                // 요청 스레드의 MDC(traceId)를 Reactor 컨텍스트로 넘겨, Netty 스레드에서 찍히는 로그에도 traceId가 붙게 한다
+                .contextCapture();
     }
 
+    // 외부 API 실패 원인(상태코드 + 응답 바디)은 여기서 WARN 한 줄로 남기고,
+    // 요청 실패 자체의 ERROR는 GlobalExceptionHandler가 요청 경계에서 한 번만 남긴다.
     private Throwable mapWebClientError(WebClientResponseException e) {
-        if (e.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
-            log.error("Gemini 429 Rate Limit 발생 - 응답 바디: {}", e.getResponseBodyAsString());
+        int status = e.getStatusCode().value();
+        log.warn("Gemini API 호출 실패 - {}", ExternalApiErrors.describe(e));
+        if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
             return new AppException(ErrorCode.AI_RATE_LIMIT_EXCEEDED);
         }
-        log.error("Gemini API 호출 실패 - status={}", e.getStatusCode(), e);
+        if (status == HttpStatus.PAYMENT_REQUIRED.value()) {
+            // 구글은 402에도 status 문자열을 RESOURCE_EXHAUSTED(429와 동일)로 보내므로 HTTP 코드로 구분한다
+            return new AppException(ErrorCode.AI_PAYMENT_REQUIRED);
+        }
         return new AppException(ErrorCode.AI_SERVER_FAILED);
     }
 
@@ -185,7 +191,7 @@ public class GeminiService {
                         .trim();
             }
 
-            log.info("[Gemini Parsed JSON]\n{}", rawText);
+            log.debug("[Gemini Parsed JSON]\n{}", rawText);
 
             GeminiRecipeResponseDto result = objectMapper.readValue(rawText, GeminiRecipeResponseDto.class);
 
@@ -195,9 +201,15 @@ public class GeminiService {
             return result;
 
         } catch (AppException e) {
+            // 형식 검증 실패(텍스트 없음, 필수 필드 누락)도 Gemini가 실제로 보낸 내용을 남긴다
+            // (응답 전문은 DEBUG라 운영에서는 이 로그가 유일한 단서)
+            log.warn("Gemini 응답 검증 실패 - {}, response={}",
+                    e.getErrorCode().getCode(), ExternalApiErrors.sanitize(responseBody));
             throw e;
         } catch (Exception e) {
-            log.error("응답 파싱 실패", e);
+            // 파싱 실패 원인은 스택트레이스보다 실제 응답 내용이 중요하므로 응답 앞부분을 함께 남긴다
+            log.warn("Gemini 응답 파싱 실패 - {}, response={}",
+                    ExternalApiErrors.describe(e), ExternalApiErrors.sanitize(responseBody));
             throw new AppException(ErrorCode.AI_RESPONSE_PARSE_FAILED);
         }
     }
@@ -309,7 +321,7 @@ public class GeminiService {
     }
 
     private boolean isRetryableError(Throwable e) {
-        if (e instanceof java.util.concurrent.TimeoutException) {
+        if (e instanceof TimeoutException) {
             return true;
         }
         if (e instanceof WebClientResponseException webEx) {

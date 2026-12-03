@@ -33,10 +33,13 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    # SQL 전체 출력은 표준 출력으로 찍혀 시간·스레드·traceId가 없으므로 기본 OFF (필요 시 JPA_SHOW_SQL=true)
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
+        # 1초 이상 걸린 쿼리만 org.hibernate.SQL_SLOW 로거로 기록
+        log_slow_query: 1000
         jdbc:
           time_zone: Asia/Seoul
 
@@ -81,8 +84,11 @@ aws:
     access-key: ${AWS_ACCESS_KEY}
     secret-key: ${AWS_SECRET_KEY}
 logging:
+  pattern:
+    # 레벨 옆에 요청 단위 traceId 출력 (TraceIdFilter가 MDC에 넣음, 요청 밖 로그는 '-')
+    level: "%5p [%X{traceId:--}]"
   level:
-    org.springframework.security: DEBUG
+    org.hibernate.SQL_SLOW: INFO
 
 sms:
   api-key: ${SMS_KEY}

@@ -252,6 +252,8 @@ public enum ErrorCode {
 
 	// RECIPE
 	AI_SERVER_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "AI 서비스가 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요.", "RECIPE-028"),
+	// Gemini 402(선불 크레딧 소진 등 결제 문제). 재시도로 풀리지 않아 운영자 조치가 필요하므로 AI_SERVER_FAILED와 구분
+	AI_PAYMENT_REQUIRED(HttpStatus.SERVICE_UNAVAILABLE, "AI 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해주세요.", "RECIPE-034"),
 	REAUTHENTICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "재인증 서비스를 일시적으로 사용할 수 없습니다.", "AUTH-014"),
 	AUTH_SESSION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 세션 서비스를 일시적으로 사용할 수 없습니다.", "AUTH-016"),
 	;
