@@ -7,11 +7,14 @@ import io.jsonwebtoken.UnsupportedJwtException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.cookeep.cookeep.common.dto.ErrorResponse;
 import com.cookeep.cookeep.common.logging.ExternalApiErrors;
@@ -154,6 +157,34 @@ public class GlobalExceptionHandler {
 		return ResponseEntity
 				.status(HttpStatus.BAD_REQUEST)
 				.body(errorResponse);
+	}
+
+	// 지원하지 않는 HTTP 메서드 (예: POST 전용 API에 GET)
+	// 전용 핸들러가 없으면 아래 catch-all이 500 + ERROR로 처리해, 클라이언트 실수에도 알림이 울린다
+	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+	public ResponseEntity<ErrorResponse> handleMethodNotSupported(
+			HttpRequestMethodNotSupportedException e, HttpServletRequest request) {
+		logRequestFailure(HttpStatus.METHOD_NOT_ALLOWED, ErrorCode.METHOD_NOT_ALLOWED.getCode(),
+			e.getMessage(), request);
+
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED);
+		// 405 응답에는 허용 메서드를 Allow 헤더로 알려야 한다 (RFC 9110)
+		if (e.getSupportedHttpMethods() != null) {
+			response.allow(e.getSupportedHttpMethods().toArray(new HttpMethod[0]));
+		}
+		return response.body(ErrorResponse.of(ErrorCode.METHOD_NOT_ALLOWED, request));
+	}
+
+	// 매핑된 API도 정적 리소스도 없는 경로
+	// 인증이 필요한 경로는 보안 필터에서 401로 먼저 막히므로, 주로 permitAll 경로(/api/auth/** 등)에서 발생한다
+	@ExceptionHandler(NoResourceFoundException.class)
+	public ResponseEntity<ErrorResponse> handleNoResourceFound(
+			NoResourceFoundException e, HttpServletRequest request) {
+		logRequestFailure(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND.getCode(), "존재하지 않는 경로", request);
+
+		return ResponseEntity
+				.status(HttpStatus.NOT_FOUND)
+				.body(ErrorResponse.of(ErrorCode.NOT_FOUND, request));
 	}
 
 	// 처리되지 않은 모든 예외를 잡는 핸들러

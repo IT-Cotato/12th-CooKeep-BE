@@ -176,6 +176,13 @@ public enum ErrorCode {
 	NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 알림입니다.", "NOTIFICATION-004"),
 
 	// ==============================
+	// 405 METHOD NOT ALLOWED
+	// ==============================
+
+	// COMMON
+	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 HTTP 메서드입니다.", "COMMON-007"),
+
+	// ==============================
 	// 409 CONFLICT
 	// ==============================
 
