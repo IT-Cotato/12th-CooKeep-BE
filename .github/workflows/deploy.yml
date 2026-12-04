@@ -58,11 +58,18 @@ jobs:
               2>/dev/null || true
             docker stop cookeep || true
             docker rm cookeep || true
+            # 로그를 CloudWatch Logs(/cookeep/prod)로 전송 (옵션 설명은 dev 블록과 같음)
+            # - AWS 권한은 EC2에 연결된 IAM 역할에서 Docker 데몬이 받는다 (역할이 없으면 컨테이너가 시작되지 않음)
             docker run -d \
               --name cookeep \
               --restart unless-stopped \
-              --log-opt max-size=50m \
-              --log-opt max-file=10 \
+              --log-driver awslogs \
+              --log-opt awslogs-region=ap-northeast-2 \
+              --log-opt awslogs-group=/cookeep/prod \
+              --log-opt awslogs-stream=cookeep-${{ github.sha }} \
+              --log-opt "awslogs-multiline-pattern=^[0-9]{4}-[0-9]{2}-[0-9]{2}T" \
+              --log-opt mode=non-blocking \
+              --log-opt max-buffer-size=4m \
               --network cookeep-network \
               -p 8080:8080 \
               -e TZ=Asia/Seoul \
