@@ -90,6 +90,13 @@ logging:
   level:
     org.hibernate.SQL_SLOW: INFO
 
+# ERROR 로그 Discord 알림 (DiscordErrorAlertRegistrar)
+alert:
+  env: ${ALERT_ENV:local} # 알림 제목의 [prod]/[dev] 구분
+  discord:
+    # 비어 있으면 알림을 보내지 않는다(로컬 기본값). 운영·dev는 deploy.yml에서 GitHub Secret으로 주입
+    webhook-url: ${DISCORD_BE_ERROR_WEBHOOK_URL:}
+
 sms:
   api-key: ${SMS_KEY}
   api-secret: ${SMS_SECRET}
