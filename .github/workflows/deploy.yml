@@ -138,12 +138,22 @@ jobs:
             docker pull ${{ secrets.DOCKER_USERNAME }}/cookeep:dev
             docker stop cookeep || true
             docker rm cookeep || true
-            # 운영과 동일: 자동 재기동 + 로그 파일 최대 500MB 상한
+            # 자동 재기동 + 로그를 CloudWatch Logs(/cookeep/dev)로 전송
+            # - AWS 키는 서버의 Docker 데몬이 읽는다 (/etc/docker/cloudwatch.env, systemd EnvironmentFile)
+            # - 스트림 이름에 커밋 SHA를 넣어 어떤 배포의 로그인지 구분
+            # - non-blocking: CloudWatch 전송이 막혀도 앱 로그 출력이 멈추지 않게 (버퍼가 차면 로그를 버림)
+            # - 날짜로 시작하지 않는 줄(스택트레이스)은 앞 로그와 한 건으로 묶음
+            # - docker logs는 Docker 기본 로컬 캐시(20MB x 5개)로 계속 볼 수 있음
             docker run -d \
               --name cookeep \
               --restart unless-stopped \
-              --log-opt max-size=50m \
-              --log-opt max-file=10 \
+              --log-driver awslogs \
+              --log-opt awslogs-region=ap-northeast-2 \
+              --log-opt awslogs-group=/cookeep/dev \
+              --log-opt awslogs-stream=cookeep-${{ github.sha }} \
+              --log-opt "awslogs-multiline-pattern=^[0-9]{4}-[0-9]{2}-[0-9]{2}T" \
+              --log-opt mode=non-blocking \
+              --log-opt max-buffer-size=4m \
               -p 8080:8080 \
               -e "JAVA_TOOL_OPTIONS=-Xmx400m -Xms256m" \
               -e TZ=Asia/Seoul \
