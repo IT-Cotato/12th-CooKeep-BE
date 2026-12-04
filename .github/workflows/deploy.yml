@@ -92,6 +92,8 @@ jobs:
               -e VAPID_PRIVATE_KEY=${{ secrets.VAPID_PRIVATE_KEY }} \
               -e EMAIL_USERNAME=${{ secrets.EMAIL_USERNAME }} \
               -e EMAIL_PASSWORD=${{ secrets.EMAIL_PASSWORD }} \
+              -e ALERT_ENV=prod \
+              -e DISCORD_BE_ERROR_WEBHOOK_URL=${{ secrets.DISCORD_BE_ERROR_WEBHOOK_URL }} \
               ${{ secrets.DOCKER_USERNAME }}/cookeep:latest
             docker image prune -f
 
@@ -176,5 +178,7 @@ jobs:
               -e "EMAIL_PASSWORD=${{ secrets.EMAIL_PASSWORD }}" \
               -e "REFRESH_COOKIE_SECURE=true" \
               -e "REFRESH_COOKIE_SAMESITE=None" \
+              -e "ALERT_ENV=dev" \
+              -e "DISCORD_BE_ERROR_WEBHOOK_URL=${{ secrets.DISCORD_BE_ERROR_WEBHOOK_URL }}" \
               ${{ secrets.DOCKER_USERNAME }}/cookeep:dev
             docker image prune -f
