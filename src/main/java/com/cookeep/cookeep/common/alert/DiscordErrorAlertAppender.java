@@ -111,16 +111,20 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 			IThrowableProxy throwable = event.getThrowableProxy();
 			String key = event.getLoggerName() + '|' + event.getMessage() + '|'
 				+ (throwable == null ? "-" : throwable.getClassName());
-			if (!throttle.tryAcquire(key, label(event))) {
-				return;
-			}
-			if (!queue.offer(format(event))) {
-				dropped.incrementAndGet();
-			}
+			throttle.tryAcquire(key, label(event), () -> enqueue(event));
 		} catch (RuntimeException e) {
 			// 알림 실패가 로그를 찍은 쪽(요청 처리)에 영향을 주면 안 된다
 			addError("Discord 알림 메시지 생성 실패", e);
 		}
+	}
+
+	// 대기열이 가득 차면 기다리지 않고 버린 수만 센다 (다음 알림에 표시)
+	private boolean enqueue(ILoggingEvent event) {
+		if (queue.offer(format(event))) {
+			return true;
+		}
+		dropped.incrementAndGet();
+		return false;
 	}
 
 	private boolean isOwnEvent(ILoggingEvent event) {

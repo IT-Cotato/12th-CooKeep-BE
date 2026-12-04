@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * 같은 에러가 반복될 때 알림을 묶는다.
@@ -49,20 +50,35 @@ class ErrorAlertThrottle {
 	}
 
 	/**
-	 * @return 지금 알림을 보내야 하면 true, window 안의 반복이라 묶였으면 false
+	 * 처음 보는 에러(또는 window가 끝난 에러)면 enqueue로 알림을 대기열에 넣고,
+	 * 넣는 데 성공했을 때만 window를 연다.
+	 *
+	 * 확인 → 넣기 → window 열기를 한 잠금 안에서 한다.
+	 * - 넣기 전에 window를 열면, 대기열이 가득 차 버려진 알림을 "이미 보냈다"고 보고 5분간 묶어 버린다.
+	 * - 확인과 window 열기 사이에 잠금이 풀리면, 같은 에러가 여러 스레드에서 동시에 날 때 첫 알림이 여러 건 나간다.
+	 *
+	 * @param enqueue 알림을 대기열에 넣고 성공 여부를 돌려준다 (막히지 않는 동작이어야 한다)
+	 * @return 대기열에 넣었으면 true, 묶였거나 넣지 못했으면 false
 	 */
-	synchronized boolean tryAcquire(String key, String label) {
+	synchronized boolean tryAcquire(String key, String label, BooleanSupplier enqueue) {
 		Instant now = clock.instant();
 		Window current = windows.get(key);
 		if (current != null && isOpen(current, now)) {
 			current.suppressed++;
 			return false;
 		}
-		if (current != null && current.suppressed > 0) {
-			pendingSummaries.add(toSummary(current));
+		if (current != null) {
+			// window가 끝난 항목: 묶인 수가 있으면 요약으로 넘기고 정리한다
+			if (current.suppressed > 0) {
+				pendingSummaries.add(toSummary(current));
+			}
+			windows.remove(key);
 		}
-		if (current == null && windows.size() >= maxKeys) {
+		if (windows.size() >= maxKeys) {
 			overflow++;
+			return false;
+		}
+		if (!enqueue.getAsBoolean()) {
 			return false;
 		}
 		windows.put(key, new Window(now, label));
