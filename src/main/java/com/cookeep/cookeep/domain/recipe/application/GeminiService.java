@@ -137,6 +137,8 @@ public class GeminiService {
             List<String> excludedTitles,
             List<String> dislikedIngredients
     ) {
+        log.info("[일반 재요청] excludedTitles size={}, values={}",
+                excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
         return generateRecipeByPromptAsync(buildPrompt(ingredients, feature, excludedTitles, dislikedIngredients));
     }
 
@@ -153,6 +155,8 @@ public class GeminiService {
             List<IngredientDetailDto> allIngredients,
             List<String> dislikedIngredients,
             List<String> excludedTitles) {
+        log.info("[랜덤 재요청] excludedTitles size={}, values={}",
+                excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
         String prompt = buildRandomPrompt(allIngredients, dislikedIngredients, excludedTitles);
         return generateRecipeByPromptAsync(prompt, RANDOM_MIN_SELECT_COUNT);
     }
@@ -242,10 +246,7 @@ public class GeminiService {
                 .collect(Collectors.joining(",", "[", "]"));
 
         // 레시피 재요청 시 이전 요리 제외 (첫 요청은 제외)
-        String exclusionBlock = (excludedTitles == null || excludedTitles.isEmpty()) ? "" :
-                "\n[제외할 요리]\n" +
-                        excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
-                        "\n위 요리와 겹치지 않는 새로운 레시피를 추천하세요.\n";
+        String exclusionBlock = buildExclusionBlock(excludedTitles);
 
         // 못 먹는 재료 제외
         String dislikedBlock = (dislikedIngredients == null || dislikedIngredients.isEmpty()) ? "" :
@@ -290,10 +291,7 @@ public class GeminiService {
                         i.getIngredientId(), i.getName(), i.getUnit()))
                 .collect(Collectors.joining(",", "[", "]"));
 
-        String exclusionBlock = (excludedTitles == null || excludedTitles.isEmpty()) ? "" :
-                "\n[제외할 요리]\n" +
-                        excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
-                        "\n위 요리와 겹치지 않는 새로운 레시피를 추천하세요.\n";
+        String exclusionBlock = buildExclusionBlock(excludedTitles);
 
         String dislikedBlock = (dislikedIngredients == null || dislikedIngredients.isEmpty()) ? "" :
                 "\n[절대 사용 금지 재료]\n" +
@@ -318,6 +316,21 @@ public class GeminiService {
                 "[user_ingredients]\n" +
                 ingredientsJson + "\n";
 
+    }
+
+    // 재요청 시 이전 요리 제외 블록 (일반/랜덤 공용)
+    private String buildExclusionBlock(List<String> excludedTitles) {
+        if (excludedTitles == null || excludedTitles.isEmpty()) {
+            return "";
+        }
+        return "\n[제외할 요리 - 이미 추천한 요리]\n" +
+                excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
+                "\n아래 규칙을 반드시 지키세요.\n" +
+                "- 위 목록과 같은 이름의 요리는 절대 추천하지 마세요.\n" +
+                "- 이름만 바꾸거나, 면·밥 종류나 부재료 일부만 바꾼 변형도 같은 요리로 간주하여 금지합니다. " +
+                "(예: 볶음우동 → 볶음면, 야끼소바, 볶음짬뽕은 모두 금지)\n" +
+                "- 위 요리들과 비교해 조리법(볶음, 국·찌개, 조림, 구이, 찜, 무침, 전 등)이나 " +
+                "주식 베이스(면, 밥, 빵 등) 중 최소 하나는 다른 요리를 추천하세요.\n";
     }
 
     private boolean isRetryableError(Throwable e) {
