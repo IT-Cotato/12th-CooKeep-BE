@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -137,7 +138,13 @@ public class GeminiService {
             List<String> excludedTitles,
             List<String> dislikedIngredients
     ) {
-        return generateRecipeByPromptAsync(buildPrompt(ingredients, feature, excludedTitles, dislikedIngredients));
+        log.info("[일반 재요청] excludedTitles size={}, values={}",
+                excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
+        String prompt = buildPrompt(ingredients, feature, excludedTitles, dislikedIngredients);
+        return callWithDuplicateTitleCheck(
+                () -> callGeminiApi(prompt, GeminiRecipeRequestDto.from(prompt)),
+                excludedTitles
+        ).toFuture();
     }
 
     // 랜덤 신규
@@ -153,8 +160,13 @@ public class GeminiService {
             List<IngredientDetailDto> allIngredients,
             List<String> dislikedIngredients,
             List<String> excludedTitles) {
+        log.info("[랜덤 재요청] excludedTitles size={}, values={}",
+                excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
         String prompt = buildRandomPrompt(allIngredients, dislikedIngredients, excludedTitles);
-        return generateRecipeByPromptAsync(prompt, RANDOM_MIN_SELECT_COUNT);
+        return callWithDuplicateTitleCheck(
+                () -> callGeminiApi(prompt, GeminiRecipeRequestDto.from(prompt, RANDOM_MIN_SELECT_COUNT)),
+                excludedTitles
+        ).toFuture();
     }
 
 //    // 레시피 생성
@@ -242,10 +254,7 @@ public class GeminiService {
                 .collect(Collectors.joining(",", "[", "]"));
 
         // 레시피 재요청 시 이전 요리 제외 (첫 요청은 제외)
-        String exclusionBlock = (excludedTitles == null || excludedTitles.isEmpty()) ? "" :
-                "\n[제외할 요리]\n" +
-                        excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
-                        "\n위 요리와 겹치지 않는 새로운 레시피를 추천하세요.\n";
+        String exclusionBlock = buildExclusionBlock(excludedTitles);
 
         // 못 먹는 재료 제외
         String dislikedBlock = (dislikedIngredients == null || dislikedIngredients.isEmpty()) ? "" :
@@ -290,10 +299,7 @@ public class GeminiService {
                         i.getIngredientId(), i.getName(), i.getUnit()))
                 .collect(Collectors.joining(",", "[", "]"));
 
-        String exclusionBlock = (excludedTitles == null || excludedTitles.isEmpty()) ? "" :
-                "\n[제외할 요리]\n" +
-                        excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
-                        "\n위 요리와 겹치지 않는 새로운 레시피를 추천하세요.\n";
+        String exclusionBlock = buildExclusionBlock(excludedTitles);
 
         String dislikedBlock = (dislikedIngredients == null || dislikedIngredients.isEmpty()) ? "" :
                 "\n[절대 사용 금지 재료]\n" +
@@ -320,6 +326,21 @@ public class GeminiService {
 
     }
 
+    // 재요청 시 이전 요리 제외 블록 (일반/랜덤 공용)
+    private String buildExclusionBlock(List<String> excludedTitles) {
+        if (excludedTitles == null || excludedTitles.isEmpty()) {
+            return "";
+        }
+        return "\n[제외할 요리 - 이미 추천한 요리]\n" +
+                excludedTitles.stream().map(t -> "- " + t).collect(Collectors.joining("\n")) +
+                "\n아래 규칙을 반드시 지키세요.\n" +
+                "- 위 목록과 같은 이름의 요리는 절대 추천하지 마세요.\n" +
+                "- 이름만 바꾸거나, 면·밥 종류나 부재료 일부만 바꾼 변형도 같은 요리로 간주하여 금지합니다. " +
+                "(예: 볶음우동 → 볶음면, 야끼소바, 볶음짬뽕은 모두 금지)\n" +
+                "- 위 요리들과 비교해 조리법(볶음, 국·찌개, 조림, 구이, 찜, 무침, 전 등)이나 " +
+                "주식 베이스(면, 밥, 빵 등) 중 최소 하나는 다른 요리를 추천하세요.\n";
+    }
+
     private boolean isRetryableError(Throwable e) {
         if (e instanceof TimeoutException) {
             return true;
@@ -328,5 +349,42 @@ public class GeminiService {
             return webEx.getStatusCode().is5xxServerError();
         }
         return false;
+    }
+
+    // 제목 중복 시 1회만 재호출. 재시도 결과도 중복이면 그대로 반환
+    private Mono<GeminiRecipeResponseDto> callWithDuplicateTitleCheck(
+            Supplier<Mono<GeminiRecipeResponseDto>> call,
+            List<String> excludedTitles) {
+
+        if (excludedTitles == null || excludedTitles.isEmpty()) {
+            return call.get();
+        }
+
+        return call.get().flatMap(first -> {
+            if (!isDuplicateTitle(first.getTitle(), excludedTitles)) {
+                log.info("✅ 제목 중복 검사 통과");
+                return Mono.just(first);
+            }
+            log.warn("중복 레시피 제목 감지, 1회 재시도 - title={}, excludedTitles={}",
+                    first.getTitle(), excludedTitles);
+
+            return call.get().doOnNext(second -> {
+                if (isDuplicateTitle(second.getTitle(), excludedTitles)) {
+                    log.warn("재시도 후에도 중복 제목 - title={}, 그대로 반환", second.getTitle());
+                }
+            });
+        });
+    }
+
+    private boolean isDuplicateTitle(String title, List<String> excludedTitles) {
+        String target = normalizeTitle(title);
+        return excludedTitles.stream()
+                .map(this::normalizeTitle)
+                .anyMatch(target::equals);
+    }
+
+    // 공백 처리
+    private String normalizeTitle(String title) {
+        return title == null ? "" : title.replaceAll("\\s+", "").toLowerCase();
     }
 }
