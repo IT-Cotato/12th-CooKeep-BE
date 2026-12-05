@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -139,7 +140,11 @@ public class GeminiService {
     ) {
         log.info("[일반 재요청] excludedTitles size={}, values={}",
                 excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
-        return generateRecipeByPromptAsync(buildPrompt(ingredients, feature, excludedTitles, dislikedIngredients));
+        String prompt = buildPrompt(ingredients, feature, excludedTitles, dislikedIngredients);
+        return callWithDuplicateTitleCheck(
+                () -> callGeminiApi(prompt, GeminiRecipeRequestDto.from(prompt)),
+                excludedTitles
+        ).toFuture();
     }
 
     // 랜덤 신규
@@ -158,7 +163,10 @@ public class GeminiService {
         log.info("[랜덤 재요청] excludedTitles size={}, values={}",
                 excludedTitles == null ? null : excludedTitles.size(), excludedTitles);
         String prompt = buildRandomPrompt(allIngredients, dislikedIngredients, excludedTitles);
-        return generateRecipeByPromptAsync(prompt, RANDOM_MIN_SELECT_COUNT);
+        return callWithDuplicateTitleCheck(
+                () -> callGeminiApi(prompt, GeminiRecipeRequestDto.from(prompt, RANDOM_MIN_SELECT_COUNT)),
+                excludedTitles
+        ).toFuture();
     }
 
 //    // 레시피 생성
@@ -341,5 +349,41 @@ public class GeminiService {
             return webEx.getStatusCode().is5xxServerError();
         }
         return false;
+    }
+
+    // 제목 중복 시 1회만 재호출. 재시도 결과도 중복이면 그대로 반환
+    private Mono<GeminiRecipeResponseDto> callWithDuplicateTitleCheck(
+            Supplier<Mono<GeminiRecipeResponseDto>> call,
+            List<String> excludedTitles) {
+
+        if (excludedTitles == null || excludedTitles.isEmpty()) {
+            return call.get();
+        }
+
+        return call.get().flatMap(first -> {
+            if (!isDuplicateTitle(first.getTitle(), excludedTitles)) {
+                return Mono.just(first);
+            }
+            log.warn("중복 레시피 제목 감지, 1회 재시도 - title={}, excludedTitles={}",
+                    first.getTitle(), excludedTitles);
+
+            return call.get().doOnNext(second -> {
+                if (isDuplicateTitle(second.getTitle(), excludedTitles)) {
+                    log.warn("재시도 후에도 중복 제목 - title={}, 그대로 반환", second.getTitle());
+                }
+            });
+        });
+    }
+
+    private boolean isDuplicateTitle(String title, List<String> excludedTitles) {
+        String target = normalizeTitle(title);
+        return excludedTitles.stream()
+                .map(this::normalizeTitle)
+                .anyMatch(target::equals);
+    }
+
+    // 공백 처리
+    private String normalizeTitle(String title) {
+        return title == null ? "" : title.replaceAll("\\s+", "").toLowerCase();
     }
 }
