@@ -138,6 +138,7 @@ public class AiRecipeService {
             if (aiResponse != null) {
                 // 신규 세션이므로 기존 제목 목록은 빈 리스트 → 캐시 제목 중복 없음
                 log.info("AI 레시피 캐시 히트. key={}", cacheKey);
+                validateAiResponse(aiResponse, dislikedIngredients);
             } else {
                 aiResponse = geminiQueueService.generateRecipe(
                         requestId, enrichedIngredients, request.getFeature(), dislikedIngredients);
@@ -1132,7 +1133,6 @@ public class AiRecipeService {
             List<String> dislikedIngredients
     ) {
         try {
-            validateAiResponse(response, dislikedIngredients);
 
             // Gemini 응답을 JSON으로 변환
             ObjectNode root = objectMapper.valueToTree(response);
