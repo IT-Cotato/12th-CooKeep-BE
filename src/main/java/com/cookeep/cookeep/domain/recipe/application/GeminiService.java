@@ -362,6 +362,7 @@ public class GeminiService {
 
         return call.get().flatMap(first -> {
             if (!isDuplicateTitle(first.getTitle(), excludedTitles)) {
+                log.info("✅ 제목 중복 검사 통과");
                 return Mono.just(first);
             }
             log.warn("중복 레시피 제목 감지, 1회 재시도 - title={}, excludedTitles={}",

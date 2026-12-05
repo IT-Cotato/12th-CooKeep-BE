@@ -141,6 +141,7 @@ public class AiRecipeService {
             } else {
                 aiResponse = geminiQueueService.generateRecipe(
                         requestId, enrichedIngredients, request.getFeature(), dislikedIngredients);
+                validateAiResponse(aiResponse, dislikedIngredients);
                 aiRecipeCacheService.put(cacheKey, aiResponse);
             }
 
@@ -262,6 +263,8 @@ public class AiRecipeService {
                     excludedTitles,
                     dislikedIngredients
             );
+
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -556,6 +559,7 @@ public class AiRecipeService {
             );
             GeminiRecipeResponseDto aiResponse = result.aiResponse();
             List<Long> selectedIds = result.selectedIds();
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // ✅ 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -665,6 +669,7 @@ public class AiRecipeService {
             );
             GeminiRecipeResponseDto aiResponse = result.aiResponse();
             List<Long> selectedIds = result.selectedIds();
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // ✅ 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -1147,6 +1152,8 @@ public class AiRecipeService {
 
             aiMessageRepository.save(message);
 
+        } catch (AppException e) {
+            throw e;
         } catch (Exception e) {
             log.error("AI 메시지 저장 실패 (youtube 포함)", e);
             throw new AppException(ErrorCode.AI_SEARCH_FAILED);
