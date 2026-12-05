@@ -17,7 +17,8 @@ while (my $line = <STDIN>) {
     $line =~ s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<EMAIL>/g;
     $line =~ s/(?<!\d)01[016789][- ]?\d{3,4}[- ]?\d{4}(?!\d)/<PHONE>/g;
     $line =~ s/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/<IP>/g;
-    $line =~ s/\b((?:password|passwd|secret|token|access_token|refresh_token|api[_-]?key|key)\s*[=:]\s*)[^\s&,"'}\]]+/$1<MASKED>/gi;
+    # key=값, key: 값, "key":"값", key="값" 모두 (accessToken 같은 camelCase 포함)
+    $line =~ s/\b((?:password|passwd|secret|token|access_?token|refresh_?token|api[_-]?key|key)["']?\s*[=:]\s*["']?)[^\s&,"'}\]]+/$1<MASKED>/gi;
     $line =~ s/([?&]code=)[^&\s"']+/$1<MASKED>/g;
     print $line;
 }
