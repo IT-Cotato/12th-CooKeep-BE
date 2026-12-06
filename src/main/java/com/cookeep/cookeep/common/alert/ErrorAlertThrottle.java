@@ -105,6 +105,22 @@ class ErrorAlertThrottle {
 		return summaries;
 	}
 
+	/**
+	 * 종료할 때 쓴다. window가 아직 열려 있어도 묶인 발생이 있는 항목은 모두 요약으로 돌려주고 비운다.
+	 * (그대로 두면 종료와 함께 "같은 에러 N건 더"가 사라진다)
+	 */
+	synchronized List<Summary> drainAll() {
+		List<Summary> summaries = new ArrayList<>(pendingSummaries);
+		pendingSummaries.clear();
+		for (Window w : windows.values()) {
+			if (w.suppressed > 0) {
+				summaries.add(toSummary(w));
+			}
+		}
+		windows.clear();
+		return summaries;
+	}
+
 	synchronized int drainOverflow() {
 		int value = overflow;
 		overflow = 0;

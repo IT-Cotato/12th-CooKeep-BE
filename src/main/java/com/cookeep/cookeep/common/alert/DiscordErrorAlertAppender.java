@@ -20,6 +20,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +53,10 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	private static final int MAX_EXCEPTION_MESSAGE_LENGTH = 300;
 	private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(5);
 	private static final Duration MAX_RETRY_AFTER = Duration.ofSeconds(10);
+	// 종료할 때 남은 알림을 보내는 데 쓰는 전체 시간.
+	// docker stop은 SIGTERM 뒤 10초가 지나면 컨테이너를 강제 종료(SIGKILL)하므로,
+	// 요청 마무리 등 다른 종료 작업 몫을 남기고 5초로 둔다. 이 안에 못 보낸 알림 수는 콘솔 로그로 남긴다.
+	private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5);
 
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(KST);
@@ -65,6 +71,8 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	private final AtomicLong dropped = new AtomicLong();
 
 	private volatile boolean running;
+	// 종료 마감 시각(System.nanoTime 기준). 0이면 아직 종료 중이 아니다
+	private volatile long shutdownDeadlineNanos;
 	private Thread worker;
 
 	public DiscordErrorAlertAppender(URI webhookUri, String env) {
@@ -88,17 +96,27 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 		super.start();
 	}
 
+	/**
+	 * 새 알림을 더 받지 않고, 대기열에 남은 알림·묶여 있던 요약·손실 수를 SHUTDOWN_TIMEOUT 안에 보낸다.
+	 * 워커는 데몬 스레드라 여기서 기다리지 않으면 JVM 종료와 함께 남은 알림이 사라진다.
+	 */
 	@Override
 	public void stop() {
 		super.stop();
+		if (worker == null) {
+			return;
+		}
+		shutdownDeadlineNanos = System.nanoTime() + SHUTDOWN_TIMEOUT.toNanos();
 		running = false;
-		if (worker != null) {
-			try {
-				// 남은 알림을 보낼 시간을 잠깐 준다 (종료 직전의 ERROR도 놓치지 않도록)
-				worker.join(HTTP_TIMEOUT.toMillis());
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
+		try {
+			// 워커가 마감 시각에 맞춰 끝낸 마지막 전송을 정리할 여유를 조금 더 준다
+			worker.join(SHUTDOWN_TIMEOUT.plusMillis(500).toMillis());
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		if (worker.isAlive()) {
+			// 마감 직전에 시작한 전송이 아직 응답을 기다리는 경우. 더 기다리지 않고 종료를 진행한다
+			log.warn("Discord 알림 전송이 종료 대기 시간({}초) 안에 끝나지 않음", SHUTDOWN_TIMEOUT.toSeconds());
 		}
 	}
 
@@ -133,14 +151,21 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	}
 
 	private void runWorker() {
-		while (running || !queue.isEmpty()) {
+		while (running) {
 			try {
 				String content = queue.poll(1, TimeUnit.SECONDS);
 				if (content != null) {
 					send(withLossNotes(content));
 				}
 				for (ErrorAlertThrottle.Summary summary : throttle.drainExpired()) {
-					send(formatSummary(summary));
+					send(formatSummary(summary, false));
+				}
+				if (content == null) {
+					// 손실 수를 실어 보낼 일반 알림이 없어도 따로 알린다 (0건이면 보내지 않음)
+					String lossNote = lossNote();
+					if (lossNote != null) {
+						send(lossNote);
+					}
 				}
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
@@ -149,22 +174,106 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 				log.warn("Discord 알림 처리 중 예외 - {}", e.getClass().getSimpleName());
 			}
 		}
+		try {
+			drainOnShutdown();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (RuntimeException e) {
+			log.warn("Discord 알림 종료 처리 중 예외 - {}", e.getClass().getSimpleName());
+		}
+	}
+
+	/**
+	 * 종료 시 남은 알림, 아직 묶여 있던 요약, 손실 수를 모아 보낸다.
+	 * 마감 안에 끝내려고 여러 건을 Discord 메시지 길이 안에서 한 메시지로 합쳐 요청 수를 줄인다.
+	 */
+	private void drainOnShutdown() throws InterruptedException {
+		List<String> parts = new ArrayList<>();
+		queue.drainTo(parts);
+		for (ErrorAlertThrottle.Summary summary : throttle.drainAll()) {
+			parts.add(formatSummary(summary, true));
+		}
+		String lossNote = lossNote();
+		if (lossNote != null) {
+			parts.add(lossNote);
+		}
+		if (parts.isEmpty()) {
+			return;
+		}
+
+		List<String> messages = pack(parts);
+		int sent = 0;
+		for (String message : messages) {
+			if (remainingUntilShutdown().isZero()) {
+				break;
+			}
+			send(message);
+			sent++;
+		}
+		if (sent < messages.size()) {
+			log.warn("종료 대기 시간이 지나 Discord 알림 메시지 {}개를 보내지 못함", messages.size() - sent);
+		}
+	}
+
+	// 여러 알림을 "\n\n"으로 이어 MAX_CONTENT_LENGTH 안에서 최대한 한 메시지로 합친다
+	static List<String> pack(List<String> parts) {
+		List<String> messages = new ArrayList<>();
+		StringBuilder current = new StringBuilder();
+		for (String part : parts) {
+			if (current.length() > 0 && current.length() + 2 + part.length() > MAX_CONTENT_LENGTH) {
+				messages.add(current.toString());
+				current.setLength(0);
+			}
+			if (current.length() > 0) {
+				current.append("\n\n");
+			}
+			current.append(part);
+		}
+		if (current.length() > 0) {
+			messages.add(current.toString());
+		}
+		return messages;
 	}
 
 	// 대기열이 가득 찼거나 추적 한도를 넘어 보내지 못한 알림이 있으면 다음 알림에 적는다
 	private String withLossNotes(String content) {
+		String lossNote = lossNote();
+		return lossNote == null ? content : content + "\n" + lossNote;
+	}
+
+	// 보내지 못한 알림 수를 꺼내 문구로 만든다. 0건이면 null
+	private String lossNote() {
 		long lost = dropped.getAndSet(0) + throttle.drainOverflow();
-		return lost == 0 ? content : content + "\n⚠️ 보내지 못한 알림 " + lost + "건 (대기열 초과)";
+		return lost == 0 ? null : "⚠️ **[" + env + "]** 보내지 못한 알림 " + lost + "건 (대기열 초과)";
+	}
+
+	// 종료 중이면 마감까지 남은 시간, 아니면 null
+	private Duration remainingUntilShutdown() {
+		long deadline = shutdownDeadlineNanos;
+		if (deadline == 0) {
+			return null;
+		}
+		long left = deadline - System.nanoTime();
+		return left <= 0 ? Duration.ZERO : Duration.ofNanos(left);
 	}
 
 	private void send(String content) throws InterruptedException {
 		String body = "{\"content\":\"" + escapeJson(content) + "\",\"allowed_mentions\":{\"parse\":[]}}";
-		HttpRequest request = HttpRequest.newBuilder(webhookUri)
-			.timeout(HTTP_TIMEOUT)
-			.header("Content-Type", "application/json")
-			.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-			.build();
 		for (int attempt = 1; attempt <= 2; attempt++) {
+			// 종료 중에는 마감까지 남은 시간보다 오래 기다리지 않는다
+			Duration timeout = HTTP_TIMEOUT;
+			Duration remaining = remainingUntilShutdown();
+			if (remaining != null) {
+				if (remaining.isZero()) {
+					return;
+				}
+				timeout = remaining.compareTo(HTTP_TIMEOUT) < 0 ? remaining : HTTP_TIMEOUT;
+			}
+			HttpRequest request = HttpRequest.newBuilder(webhookUri)
+				.timeout(timeout)
+				.header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+				.build();
 			try {
 				HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
 				int status = response.statusCode();
@@ -173,7 +282,13 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 				}
 				if (status == 429 && attempt == 1) {
 					// Discord 웹훅 전송 한도에 걸리면 알려준 시간만큼(최대 10초) 기다렸다가 한 번 더 보낸다
-					Thread.sleep(retryAfter(response).toMillis());
+					Duration wait = retryAfter(response);
+					Duration left = remainingUntilShutdown();
+					if (left != null && wait.compareTo(left) >= 0) {
+						log.warn("Discord 알림 전송 실패 - status=429, 종료 대기 시간 안에 다시 보낼 수 없음");
+						return;
+					}
+					Thread.sleep(wait.toMillis());
 					continue;
 				}
 				log.warn("Discord 알림 전송 실패 - status={}", status);
@@ -220,10 +335,12 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 		return truncate(sb.toString());
 	}
 
-	String formatSummary(ErrorAlertThrottle.Summary summary) {
-		long minutes = Math.max(1, window.toMinutes());
+	String formatSummary(ErrorAlertThrottle.Summary summary, boolean untilShutdown) {
+		String period = untilShutdown
+			? "부터 서버 종료 전까지"
+			: "부터 " + Math.max(1, window.toMinutes()) + "분간";
 		return truncate("🔁 **[" + env + "] 같은 에러 " + summary.suppressed() + "건 더** · "
-			+ CLOCK_FORMAT.format(summary.windowStart()) + "부터 " + minutes + "분간\n"
+			+ CLOCK_FORMAT.format(summary.windowStart()) + period + "\n"
 			+ "`" + summary.label() + "`");
 	}
 
