@@ -58,7 +58,6 @@ public enum ErrorCode {
 	TITLE_INVALID_VALUE(HttpStatus.BAD_REQUEST, "레시피 제목을 입력해주세요.", "RECIPE-022"),
 	TITLE_TOO_LONG(HttpStatus.BAD_REQUEST, "레시피 제목은 최대 100글자입니다.", "RECIPE-023"),
 	RECIPE_DELETE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "데일리레시피에 기록된 레시피는 삭제할 수 없습니다.", "RECIPE-024"),
-	DISLIKED_INGREDIENT_INCLUDED(HttpStatus.BAD_REQUEST, "제외 재료가 포함된 레시피입니다.", "RECIPE-025"),
 	INVALID_FEATURE(HttpStatus.BAD_REQUEST, "유효하지 않은 요리 종류입니다.", "RECIPE-029"),
 	SESSION_FEATURE_NOT_FOUND(HttpStatus.BAD_REQUEST, "세션의 요리 종류 정보를 찾을 수 없습니다.", "RECIPE-030"),
 	RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH(HttpStatus.BAD_REQUEST, "랜덤 레시피 생성을 위해 재료가 최소 3개 이상 필요합니다.", "RECIPE-031"),
@@ -233,6 +232,7 @@ public enum ErrorCode {
 	AI_RESPONSE_INVALID_FORMAT(HttpStatus.INTERNAL_SERVER_ERROR, "AI 응답 형식이 올바르지 않습니다.","RECIPE-014"),
 	RECIPE_TITLE_PARSE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR,"레시피 제목 파싱 실패","RECIPE-020"),
 	INGREDIENTS_JSON_CONVERSION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR,"재료 JSON 변환에 실패했습니다.","RECIPE-021"),
+	DISLIKED_INGREDIENT_INCLUDED(HttpStatus.INTERNAL_SERVER_ERROR, "제외 재료가 포함된 레시피입니다.", "RECIPE-025"),
 	AI_RANDOM_SELECTION_INSUFFICIENT(HttpStatus.INTERNAL_SERVER_ERROR,"AI가 선택한 재료 개수가 3개 미달","RECIPE-032"),
 	AI_RANDOM_INGREDIENT_MISMATCH(HttpStatus.INTERNAL_SERVER_ERROR,"AI가 실제 보유하지 않은 재료 ID를 선택(할루시네이션)","RECIPE-033"),
 

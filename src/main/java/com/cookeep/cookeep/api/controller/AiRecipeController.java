@@ -53,6 +53,7 @@ public class AiRecipeController {
             ErrorCode.AI_SEARCH_FAILED,
             ErrorCode.AI_RESPONSE_PARSE_FAILED,
             ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
             ErrorCode.INTERNAL_SERVER_ERROR,
             ErrorCode.UNAUTHORIZED,
             ErrorCode.AI_RATE_LIMIT_EXCEEDED
@@ -86,6 +87,7 @@ public class AiRecipeController {
                     - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
                     - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
                     - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                    - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
                     - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
                     """, content = @Content)
     })
@@ -119,6 +121,8 @@ public class AiRecipeController {
             ErrorCode.AI_SEARCH_FAILED,
             ErrorCode.AI_RECIPE_TITLE_MISSING,
             ErrorCode.AI_RESPONSE_PARSE_FAILED,
+            ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
             ErrorCode.INTERNAL_SERVER_ERROR,
             ErrorCode.UNAUTHORIZED,
             ErrorCode.AI_RATE_LIMIT_EXCEEDED
@@ -155,6 +159,8 @@ public class AiRecipeController {
                     - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
                     - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
                     - RECIPE_TITLE_PARSE_FAILED: 레시피 제목 파싱에 실패했습니다.
+                    - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                    - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
                     - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
                     """, content = @Content)
     })
@@ -387,7 +393,6 @@ public class AiRecipeController {
                 잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
                 - RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH: 랜덤 레시피 생성을 위해 재료가 최소 3개 이상 필요합니다.
                 - INVALID_INGREDIENT_TYPE: 유효하지 않은 재료 타입입니다.
-                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
                 """, content = @Content),
             @ApiResponse(responseCode = "401", description = """
                 인증 실패입니다.
@@ -410,6 +415,7 @@ public class AiRecipeController {
                 - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
                 - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
                 - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
                 - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
                 """, content = @Content)
     })
