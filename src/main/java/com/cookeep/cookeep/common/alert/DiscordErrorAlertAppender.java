@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -73,6 +74,8 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	private volatile boolean running;
 	// 종료 마감 시각(System.nanoTime 기준). 0이면 아직 종료 중이 아니다
 	private volatile long shutdownDeadlineNanos;
+	// stop()이 열어 429 재시도 대기 중인 워커를 깨운다
+	private final CountDownLatch stopSignal = new CountDownLatch(1);
 	private Thread worker;
 
 	public DiscordErrorAlertAppender(URI webhookUri, String env) {
@@ -108,6 +111,7 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 		}
 		shutdownDeadlineNanos = System.nanoTime() + SHUTDOWN_TIMEOUT.toNanos();
 		running = false;
+		stopSignal.countDown();
 		try {
 			// 워커가 마감 시각에 맞춰 끝낸 마지막 전송을 정리할 여유를 조금 더 준다
 			worker.join(SHUTDOWN_TIMEOUT.plusMillis(500).toMillis());
@@ -151,20 +155,29 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	}
 
 	private void runWorker() {
+		// 종료로 넘어가는 중에 보내지 못한 메시지. 이미 대기열·묶음에서 꺼낸 것이라 여기서 들고 있다가 종료 처리에 넘긴다
+		List<String> carryOver = new ArrayList<>();
 		while (running) {
 			try {
+				List<String> batch = new ArrayList<>();
 				String content = queue.poll(1, TimeUnit.SECONDS);
 				if (content != null) {
-					send(withLossNotes(content));
+					batch.add(withLossNotes(content));
 				}
 				for (ErrorAlertThrottle.Summary summary : throttle.drainExpired()) {
-					send(formatSummary(summary, false));
+					batch.add(formatSummary(summary, false));
 				}
 				if (content == null) {
 					// 손실 수를 실어 보낼 일반 알림이 없어도 따로 알린다 (0건이면 보내지 않음)
 					String lossNote = lossNote();
 					if (lossNote != null) {
-						send(lossNote);
+						batch.add(lossNote);
+					}
+				}
+				for (int i = 0; i < batch.size(); i++) {
+					if (!send(batch.get(i)) && isStopping()) {
+						carryOver.addAll(batch.subList(i, batch.size()));
+						break;
 					}
 				}
 			} catch (InterruptedException e) {
@@ -175,7 +188,7 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 			}
 		}
 		try {
-			drainOnShutdown();
+			drainOnShutdown(carryOver);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		} catch (RuntimeException e) {
@@ -186,9 +199,10 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 	/**
 	 * 종료 시 남은 알림, 아직 묶여 있던 요약, 손실 수를 모아 보낸다.
 	 * 마감 안에 끝내려고 여러 건을 Discord 메시지 길이 안에서 한 메시지로 합쳐 요청 수를 줄인다.
+	 * 전송에 성공(2xx)하지 못한 메시지 수는 경고 로그로 남긴다.
 	 */
-	private void drainOnShutdown() throws InterruptedException {
-		List<String> parts = new ArrayList<>();
+	private void drainOnShutdown(List<String> carryOver) throws InterruptedException {
+		List<String> parts = new ArrayList<>(carryOver);
 		queue.drainTo(parts);
 		for (ErrorAlertThrottle.Summary summary : throttle.drainAll()) {
 			parts.add(formatSummary(summary, true));
@@ -207,11 +221,12 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 			if (remainingUntilShutdown().isZero()) {
 				break;
 			}
-			send(message);
-			sent++;
+			if (send(message)) {
+				sent++;
+			}
 		}
 		if (sent < messages.size()) {
-			log.warn("종료 대기 시간이 지나 Discord 알림 메시지 {}개를 보내지 못함", messages.size() - sent);
+			log.warn("종료 중 Discord 알림 메시지 {}개 중 {}개를 보내지 못함", messages.size(), messages.size() - sent);
 		}
 	}
 
@@ -247,6 +262,10 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 		return lost == 0 ? null : "⚠️ **[" + env + "]** 보내지 못한 알림 " + lost + "건 (대기열 초과)";
 	}
 
+	private boolean isStopping() {
+		return shutdownDeadlineNanos != 0;
+	}
+
 	// 종료 중이면 마감까지 남은 시간, 아니면 null
 	private Duration remainingUntilShutdown() {
 		long deadline = shutdownDeadlineNanos;
@@ -257,7 +276,11 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 		return left <= 0 ? Duration.ZERO : Duration.ofNanos(left);
 	}
 
-	private void send(String content) throws InterruptedException {
+	/**
+	 * Discord로 보낸다. 2xx 응답을 받았을 때만 true.
+	 * 실패하거나, 종료 마감 때문에 보내지 않았거나, 429 재시도를 마감 안에 할 수 없으면 false.
+	 */
+	private boolean send(String content) throws InterruptedException {
 		String body = "{\"content\":\"" + escapeJson(content) + "\",\"allowed_mentions\":{\"parse\":[]}}";
 		for (int attempt = 1; attempt <= 2; attempt++) {
 			// 종료 중에는 마감까지 남은 시간보다 오래 기다리지 않는다
@@ -265,7 +288,7 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 			Duration remaining = remainingUntilShutdown();
 			if (remaining != null) {
 				if (remaining.isZero()) {
-					return;
+					return false;
 				}
 				timeout = remaining.compareTo(HTTP_TIMEOUT) < 0 ? remaining : HTTP_TIMEOUT;
 			}
@@ -278,27 +301,46 @@ public class DiscordErrorAlertAppender extends AppenderBase<ILoggingEvent> {
 				HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
 				int status = response.statusCode();
 				if (status / 100 == 2) {
-					return;
+					return true;
 				}
 				if (status == 429 && attempt == 1) {
 					// Discord 웹훅 전송 한도에 걸리면 알려준 시간만큼(최대 10초) 기다렸다가 한 번 더 보낸다
-					Duration wait = retryAfter(response);
-					Duration left = remainingUntilShutdown();
-					if (left != null && wait.compareTo(left) >= 0) {
-						log.warn("Discord 알림 전송 실패 - status=429, 종료 대기 시간 안에 다시 보낼 수 없음");
-						return;
+					if (waitBeforeRetry(retryAfter(response))) {
+						continue;
 					}
-					Thread.sleep(wait.toMillis());
-					continue;
+					log.warn("Discord 알림 전송 실패 - status=429, 종료 대기 시간 안에 다시 보낼 수 없음");
+					return false;
 				}
 				log.warn("Discord 알림 전송 실패 - status={}", status);
-				return;
+				return false;
 			} catch (java.io.IOException e) {
 				// 예외 메시지에 웹훅 URL이 섞일 수 있어 타입만 남긴다
 				log.warn("Discord 알림 전송 실패 - {}", e.getClass().getSimpleName());
-				return;
+				return false;
 			}
 		}
+		return false;
+	}
+
+	/**
+	 * 429 뒤 다시 보내기 전에 기다린다. 다시 보내도 되면 true.
+	 * 기다리는 도중 stop()이 불리면 바로 깨어나, 남은 대기가 종료 마감 안에 끝날 때만 마저 기다린다.
+	 */
+	private boolean waitBeforeRetry(Duration wait) throws InterruptedException {
+		long waitEnd = System.nanoTime() + wait.toNanos();
+		if (!isStopping() && !stopSignal.await(wait.toNanos(), TimeUnit.NANOSECONDS)) {
+			return true; // 종료 없이 끝까지 기다림
+		}
+		long restOfWait = waitEnd - System.nanoTime();
+		if (restOfWait <= 0) {
+			return true;
+		}
+		Duration left = remainingUntilShutdown();
+		if (left == null || restOfWait >= left.toNanos()) {
+			return false;
+		}
+		TimeUnit.NANOSECONDS.sleep(restOfWait);
+		return true;
 	}
 
 	private Duration retryAfter(HttpResponse<?> response) {
