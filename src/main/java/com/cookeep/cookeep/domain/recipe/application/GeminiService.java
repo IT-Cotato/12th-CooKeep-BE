@@ -351,7 +351,7 @@ public class GeminiService {
         return false;
     }
 
-    // 제목 중복 시 1회만 재호출. 재시도 결과도 중복이면 그대로 반환
+    // 제목 중복 시 1회만 재호출. 재시도 결과도 중복이면 그대로 반환. 2차 호출 실패 시 1차 결과 반환.
     private Mono<GeminiRecipeResponseDto> callWithDuplicateTitleCheck(
             Supplier<Mono<GeminiRecipeResponseDto>> call,
             List<String> excludedTitles) {
@@ -368,11 +368,18 @@ public class GeminiService {
             log.warn("중복 레시피 제목 감지, 1회 재시도 - title={}, excludedTitles={}",
                     first.getTitle(), excludedTitles);
 
-            return call.get().doOnNext(second -> {
-                if (isDuplicateTitle(second.getTitle(), excludedTitles)) {
-                    log.warn("재시도 후에도 중복 제목 - title={}, 그대로 반환", second.getTitle());
-                }
-            });
+            return call.get()
+                    .doOnNext(second -> {
+                        if (isDuplicateTitle(second.getTitle(), excludedTitles)) {
+                            log.warn("재시도 후에도 중복 제목 - title={}, 그대로 반환", second.getTitle());
+                        }
+                    })
+                    // 2차 호출이 실패 시 1차 응답으로 대신 응답
+                    .onErrorResume(e -> {
+                        log.warn("중복 재시도 호출 실패, 1차 응답 반환 - title={}, cause={}",
+                                first.getTitle(), ExternalApiErrors.describe(e));
+                        return Mono.just(first);
+                    });
         });
     }
 
