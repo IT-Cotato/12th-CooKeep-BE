@@ -138,9 +138,11 @@ public class AiRecipeService {
             if (aiResponse != null) {
                 // 신규 세션이므로 기존 제목 목록은 빈 리스트 → 캐시 제목 중복 없음
                 log.info("AI 레시피 캐시 히트. key={}", cacheKey);
+                validateAiResponse(aiResponse, dislikedIngredients);
             } else {
                 aiResponse = geminiQueueService.generateRecipe(
                         requestId, enrichedIngredients, request.getFeature(), dislikedIngredients);
+                validateAiResponse(aiResponse, dislikedIngredients);
                 aiRecipeCacheService.put(cacheKey, aiResponse);
             }
 
@@ -262,6 +264,8 @@ public class AiRecipeService {
                     excludedTitles,
                     dislikedIngredients
             );
+
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -556,6 +560,7 @@ public class AiRecipeService {
             );
             GeminiRecipeResponseDto aiResponse = result.aiResponse();
             List<Long> selectedIds = result.selectedIds();
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // ✅ 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -665,6 +670,7 @@ public class AiRecipeService {
             );
             GeminiRecipeResponseDto aiResponse = result.aiResponse();
             List<Long> selectedIds = result.selectedIds();
+            validateAiResponse(aiResponse, dislikedIngredients);
 
             // ✅ 체크포인트 1: AI 응답 직후, 세션 저장 전
             if (cancellationRegistry.isCancelled(requestId)) {
@@ -1127,7 +1133,6 @@ public class AiRecipeService {
             List<String> dislikedIngredients
     ) {
         try {
-            validateAiResponse(response, dislikedIngredients);
 
             // Gemini 응답을 JSON으로 변환
             ObjectNode root = objectMapper.valueToTree(response);
@@ -1147,6 +1152,8 @@ public class AiRecipeService {
 
             aiMessageRepository.save(message);
 
+        } catch (AppException e) {
+            throw e;
         } catch (Exception e) {
             log.error("AI 메시지 저장 실패 (youtube 포함)", e);
             throw new AppException(ErrorCode.AI_SEARCH_FAILED);
