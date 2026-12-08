@@ -94,17 +94,20 @@ public class User extends BaseEntity {
 	@Enumerated(EnumType.STRING)
 	private PlantStatus plantStatus = PlantStatus.NORMAL;
 
-	@OneToOne(fetch = FetchType.LAZY)
-	@JoinColumn(name = "profile_plant_id")
-	private UserPlant profilePlant;
-
-	@Builder.Default
-	@Column(nullable = false)
-	private boolean isProfileAutoUpdate = true; // 프로필 식물 변경을 자동 or 수동 모드 관리
+//	@OneToOne(fetch = FetchType.LAZY)
+//	@JoinColumn(name = "profile_plant_id")
+//	private UserPlant profilePlant;
+//
+//	@Builder.Default
+//	@Column(nullable = false)
+//	private boolean isProfileAutoUpdate = true; // 프로필 식물 변경을 자동 or 수동 모드 관리
 
 	@Builder.Default
 	@Column(nullable = false)
 	private boolean isCookeepsOnboarded = false; // 쿠킵스 온보딩 모달 확인 여부
+
+	private static final com.fasterxml.jackson.databind.ObjectMapper OBJECT_MAPPER
+			= new com.fasterxml.jackson.databind.ObjectMapper();
 
 	@Column(name = "disliked_ingredients", columnDefinition = "JSON")
 	private String dislikedIngredientsJson; // 못먹는 재료 목록 (JSON 배열로 저장)
@@ -117,18 +120,22 @@ public class User extends BaseEntity {
 	@Column(name = "is_first_ingredient_reward", nullable = false)
 	private boolean isFirstIngredientReward = false;
 
-	// 유저가 API를 통해 직접 프로필을 변경할 때 호출
-	public void updateProfilePlant(UserPlant nesUserPlant) {
-		this.profilePlant = nesUserPlant;
-		this.isProfileAutoUpdate = false; // 수동으로 변경하면 자동 갱신 모드 해제
-	}
+	@Builder.Default
+	@Column(name = "profile_image_id", nullable = false)
+	private int profileImageId = 1; // 프로필 이미지 프리셋 ID (기본값 1)
 
-	// 새로운 식물 등록 시 시스템에 의해 호출
-	public void setProfilePlantAuto(UserPlant userPlant) {
-		if (this.isProfileAutoUpdate) {
-			this.profilePlant = userPlant;
-		}
-	}
+//	// 유저가 API를 통해 직접 프로필을 변경할 때 호출
+//	public void updateProfilePlant(UserPlant nesUserPlant) {
+//		this.profilePlant = nesUserPlant;
+//		this.isProfileAutoUpdate = false; // 수동으로 변경하면 자동 갱신 모드 해제
+//	}
+//
+//	// 새로운 식물 등록 시 시스템에 의해 호출
+//	public void setProfilePlantAuto(UserPlant userPlant) {
+//		if (this.isProfileAutoUpdate) {
+//			this.profilePlant = userPlant;
+//		}
+//	}
 
 	public void updateCookieCnt(int amount) {
 		this.cookieCnt += amount;
@@ -190,7 +197,7 @@ public class User extends BaseEntity {
 			return Collections.emptyList();
 		}
 		try {
-			return new com.fasterxml.jackson.databind.ObjectMapper()
+			return OBJECT_MAPPER
 					.readValue(dislikedIngredientsJson, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
 		} catch (Exception e) {
 			return Collections.emptyList();
@@ -202,7 +209,7 @@ public class User extends BaseEntity {
 		try {
 			this.dislikedIngredientsJson = ingredients == null || ingredients.isEmpty()
 					? null
-					: new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(ingredients);
+					: OBJECT_MAPPER.writeValueAsString(ingredients);
 		} catch (Exception e) {
 			this.dislikedIngredientsJson = null;
 		}
@@ -222,5 +229,10 @@ public class User extends BaseEntity {
 
 	public void markFirstIngredientRewarded() {
 		this.isFirstIngredientReward = true;
+	}
+
+	// 유저선택 프로필 이미지 변경시 S3에서 가져옴
+	public void updateProfileImage(int profileImageId) {
+		this.profileImageId = profileImageId;
 	}
 }

@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum ErrorCode {
 
+	AI_GENERATION_CANCELLED(HttpStatus.OK, "레시피 요청 취소", "RECIPE-032"),
+
 	// ==============================
 	// 400 BAD_REQUEST
 	// ==============================
@@ -56,7 +58,9 @@ public enum ErrorCode {
 	TITLE_INVALID_VALUE(HttpStatus.BAD_REQUEST, "레시피 제목을 입력해주세요.", "RECIPE-022"),
 	TITLE_TOO_LONG(HttpStatus.BAD_REQUEST, "레시피 제목은 최대 100글자입니다.", "RECIPE-023"),
 	RECIPE_DELETE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "데일리레시피에 기록된 레시피는 삭제할 수 없습니다.", "RECIPE-024"),
-	DISLIKED_INGREDIENT_INCLUDED(HttpStatus.BAD_REQUEST, "제외 재료가 포함된 레시피입니다.", "RECIPE-025"),
+	INVALID_FEATURE(HttpStatus.BAD_REQUEST, "유효하지 않은 요리 종류입니다.", "RECIPE-029"),
+	SESSION_FEATURE_NOT_FOUND(HttpStatus.BAD_REQUEST, "세션의 요리 종류 정보를 찾을 수 없습니다.", "RECIPE-030"),
+	RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH(HttpStatus.BAD_REQUEST, "랜덤 레시피 생성을 위해 재료가 최소 3개 이상 필요합니다.", "RECIPE-031"),
 
 	// ONBOARDING
 	INVALID_FOOD_TYPE_COUNT(HttpStatus.BAD_REQUEST, "선호하는 음식 종류는 3개까지만 선택 가능합니다.", "ONBOARDING-001"),
@@ -80,19 +84,25 @@ public enum ErrorCode {
 	CANNOT_BOOKMARK_OWN_RECIPE(HttpStatus.BAD_REQUEST, "자신의 레시피에는 북마크를 누를 수 없습니다.", "DAILY_RECIPE-007"),
 	DAILY_RECIPE_TITLE_BLANK(HttpStatus.BAD_REQUEST, "레시피 제목은 빈 값으로 수정할 수 없습니다.", "DAILY_RECIPE-008"),
 	DAILY_RECIPE_IMAGE_SAME_URL(HttpStatus.BAD_REQUEST, "기존 사진과 동일한 URL로 변경할 수 없습니다.", "DAILY_RECIPE-009"),
+	FILE_CROP_INVALID_BOUNDS(HttpStatus.BAD_REQUEST, "크롭 영역이 이미지 범위를 벗어났습니다.", "FILE-003"),
 
 	// AUTH
 	SAME_AS_PREVIOUS_PASSWORD(HttpStatus.BAD_REQUEST, "기존 등록된 비밀번호와 동일한 비밀번호입니다.", "AUTH-005"),
 	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "현재 비밀번호가 일치하지 않습니다.", "AUTH-006"),
 	REGISTERED_EMAIL_MISMATCH(HttpStatus.BAD_REQUEST, "회원정보에 등록된 이메일과 일치하지 않습니다.", "AUTH-008"),
+	SOCIAL_EMAIL_NOT_PROVIDED(HttpStatus.BAD_REQUEST, "소셜 계정에서 이메일 정보를 가져올 수 없습니다.", "AUTH-010"),
 
 	// USER
 	SAME_AS_CURRENT_PHONE_NUMBER(HttpStatus.BAD_REQUEST, "기존 등록된 전화번호와 동일한 전화번호입니다.", "USER-007"),
 	SAME_AS_CURRENT_EMAIL(HttpStatus.BAD_REQUEST, "기존 등록된 이메일과 동일한 이메일입니다.", "USER-008"),
+	INVALID_PROFILE_IMAGE_ID(HttpStatus.BAD_REQUEST, "유효하지 않은 프로필 이미지 ID입니다.", "USER-010"),
 
 	// NOTIFICATION
 	INVALID_ENDPOINT(HttpStatus.BAD_REQUEST, "subscription endpoint 정보가 누락되었습니다.", "NOTIFICATION-001"),
 	INVALID_REQUEST(HttpStatus.BAD_REQUEST, "요청 정보는 필수입니다.", "NOTIFICATION-002"),
+
+	// NOTICE
+	NOTICE_TYPE_REQUIRED(HttpStatus.BAD_REQUEST, "공지사항 종류(type)는 필수입니다.", "NOTICE-001"),
 
 	// ==============================
 	// 401 UNAUTHORIZED
@@ -102,6 +112,9 @@ public enum ErrorCode {
 	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "인증에 실패했습니다.", "AUTH-001"),
 	INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "유효하지 않은 리프레쉬 토큰입니다.", "AUTH-002"),
 	AUTH_PASSWORD_MISMATCH (HttpStatus.UNAUTHORIZED, "비밀번호가 올바르지 않습니다.", "AUTH-003"),
+	REAUTH_TOKEN_REQUIRED(HttpStatus.UNAUTHORIZED, "비밀번호 변경을 위한 재인증 토큰이 필요합니다.", "AUTH-011"),
+	INVALID_REAUTH_TOKEN(HttpStatus.UNAUTHORIZED, "재인증 토큰이 유효하지 않거나 만료되었습니다.", "AUTH-012"),
+	REFRESH_TOKEN_REUSE_DETECTED(HttpStatus.UNAUTHORIZED, "리프레시 토큰 재사용이 감지되어 인증 세션을 폐기했습니다.", "AUTH-015"),
 
 	// ==============================
 	// 403 FORBIDDEN
@@ -123,7 +136,9 @@ public enum ErrorCode {
 	DAILY_RECIPE_FORBIDDEN(HttpStatus.FORBIDDEN, "본인의 레시피가 아닙니다.", "DAILY_RECIPE-001"),
 
 	// USER
+	USER_ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 회원입니다.", "USER-010"),
 	SOCIAL_USER_EMAIL_CHANGE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "소셜 로그인 사용자는 이메일을 변경할 수 없습니다.", "USER-009"),
+	SOCIAL_USER_PASSWORD_CHANGE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "소셜 회원은 비밀번호 확인 및 변경을 사용할 수 없습니다.", "AUTH-013"),
 
 	// ==============================
 	// 404 NOT FOUND
@@ -157,6 +172,14 @@ public enum ErrorCode {
 
 	// NOTIFICATION
 	SUBSCRIPTION_NOT_FOUND(HttpStatus.NOT_FOUND, "해당 subscription을 찾을 수 없습니다.", "NOTIFICATION-003"),
+	NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 알림입니다.", "NOTIFICATION-004"),
+
+	// ==============================
+	// 405 METHOD NOT ALLOWED
+	// ==============================
+
+	// COMMON
+	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 HTTP 메서드입니다.", "COMMON-007"),
 
 	// ==============================
 	// 409 CONFLICT
@@ -184,6 +207,7 @@ public enum ErrorCode {
 	// ==============================
 
 	// AUTH
+	USER_ACCOUNT_LOCKED(HttpStatus.LOCKED, "잠긴 회원입니다. 본인인증 후 다시 시도해주세요.", "AUTH-010"),
 	PASSWORD_VERIFICATION_LOCKED(HttpStatus.LOCKED, "비밀번호 입력 횟수를 초과했습니다. 본인인증 후 다시 시도해주세요.", "AUTH-007"),
 
 	// ==============================
@@ -215,6 +239,9 @@ public enum ErrorCode {
 	AI_RESPONSE_INVALID_FORMAT(HttpStatus.INTERNAL_SERVER_ERROR, "AI 응답 형식이 올바르지 않습니다.","RECIPE-014"),
 	RECIPE_TITLE_PARSE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR,"레시피 제목 파싱 실패","RECIPE-020"),
 	INGREDIENTS_JSON_CONVERSION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR,"재료 JSON 변환에 실패했습니다.","RECIPE-021"),
+	DISLIKED_INGREDIENT_INCLUDED(HttpStatus.INTERNAL_SERVER_ERROR, "제외 재료가 포함된 레시피입니다.", "RECIPE-025"),
+	AI_RANDOM_SELECTION_INSUFFICIENT(HttpStatus.INTERNAL_SERVER_ERROR,"AI가 선택한 재료 개수가 3개 미달","RECIPE-035"),
+	AI_RANDOM_INGREDIENT_MISMATCH(HttpStatus.INTERNAL_SERVER_ERROR,"AI가 실제 보유하지 않은 재료 ID를 선택(할루시네이션)","RECIPE-033"),
 
 	// EMAIL
 	EMAIL_PROVIDER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "EMAIL 서비스 오류가 발생했습니다.", "EMAIL-007"),
@@ -232,6 +259,10 @@ public enum ErrorCode {
 
 	// RECIPE
 	AI_SERVER_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "AI 서비스가 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요.", "RECIPE-028"),
+	// Gemini 402(선불 크레딧 소진 등 결제 문제). 재시도로 풀리지 않아 운영자 조치가 필요하므로 AI_SERVER_FAILED와 구분
+	AI_PAYMENT_REQUIRED(HttpStatus.SERVICE_UNAVAILABLE, "AI 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해주세요.", "RECIPE-034"),
+	REAUTHENTICATION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "재인증 서비스를 일시적으로 사용할 수 없습니다.", "AUTH-014"),
+	AUTH_SESSION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 세션 서비스를 일시적으로 사용할 수 없습니다.", "AUTH-016"),
 	;
 
 	private final HttpStatus httpStatus;

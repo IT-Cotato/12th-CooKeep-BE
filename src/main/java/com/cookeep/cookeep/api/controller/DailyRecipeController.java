@@ -120,11 +120,12 @@ public class DailyRecipeController {
                 request.getTitle(),
                 request.getDescription(),
                 request.getRecipeImageUrl(),
+                request.getCroppedImageUrl(),
                 request.getIsPublic()
         );
 
         return ResponseEntity.status(201)
-                .body(DataResponse.created(DailyRecipeCreateResponseDto.from(result.dailyRecipe(), result.weeklyGoalAchieved(), result.photoCookieAwarded())));
+                .body(DataResponse.created(DailyRecipeCreateResponseDto.from(result.dailyRecipe(), result.reward())));
     }
 
     @Operation(
@@ -175,10 +176,10 @@ public class DailyRecipeController {
     ) {
         DailyRecipeService.DailyRecipeResult result = dailyRecipeService.updateDailyRecipe(
                 userId, dailyRecipeId, request.getTitle(), request.getDescription(),
-                request.getRecipeImageUrl(), request.getDeleteRecipeImage()
+                request.getRecipeImageUrl(), request.getCroppedImageUrl(), request.getDeleteRecipeImage()
         );
 
-        return ResponseEntity.ok(DataResponse.from(DailyRecipeUpdateResponseDto.from(result.dailyRecipe(), result.weeklyGoalAchieved(), result.photoCookieAwarded())));
+        return ResponseEntity.ok(DataResponse.from(DailyRecipeUpdateResponseDto.from(result.dailyRecipe(), result.reward())));
     }
 
     @Operation(

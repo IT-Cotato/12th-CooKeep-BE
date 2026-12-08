@@ -23,6 +23,8 @@ import com.cookeep.cookeep.domain.recipe.entity.*;
 import com.cookeep.cookeep.domain.user.application.UserReader;
 import com.cookeep.cookeep.domain.user.dao.UserRepository;
 import com.cookeep.cookeep.domain.user.entity.User;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -66,6 +68,8 @@ public class AiRecipeServiceTest {
     @Mock private AiRateLimitService rateLimitService;
     @Mock private UserRepository userRepository;
     @Mock private UserReader userReader;
+    @Mock private GeminiQueueService geminiQueueService;
+    @Mock private AiRecipeCacheService aiRecipeCacheService;
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
@@ -94,6 +98,9 @@ public class AiRecipeServiceTest {
 
     @BeforeEach
     void setUp() throws Exception {
+
+        objectMapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY);
+
         user = User.builder().nickname("테스터").build();
 
         given(userReader.readById(anyLong()))
@@ -104,7 +111,7 @@ public class AiRecipeServiceTest {
 
         session = AiSession.builder()
                 .userId(1L)
-                .difficulty(Difficulty.EASY)
+                .feature(Feature.RICE_BOWL)
                 .attemptNumber(1)
                 .isCompleted(false)
                 .userIngredientIds("[]")
@@ -186,7 +193,7 @@ public class AiRecipeServiceTest {
         }
 
         @Test
-        @DisplayName("COOKING 목표 달성 시 weeklyGoalAchieved=true를 반환한다")
+        @DisplayName("COOKING 목표 달성 시 reward.types에 BONUS_WEEKLY_GOAL_ACHIEVE가 포함된다")
         void COOKING_달성_true() {
             given(userIngredientRepository.findAllByIngredientIdInAndUser_UserId(anyList(), eq(1L)))
                     .willReturn(List.of(buildNormalIngredient()));
@@ -194,19 +201,20 @@ public class AiRecipeServiceTest {
 
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
-            assertThat(result.isWeeklyGoalAchieved()).isTrue();
+            assertThat(result.getReward().getTypes())
+                    .contains(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
         }
 
         @Test
-        @DisplayName("COOKING 미달성 + 임박 재료 없으면 weeklyGoalAchieved=false를 반환한다")
+        @DisplayName("COOKING 미달성 + 임박 재료 없으면 reward.types에 BONUS_WEEKLY_GOAL_ACHIEVE가 없다")
         void COOKING_미달성_임박없음_false() {
             given(userIngredientRepository.findAllByIngredientIdInAndUser_UserId(anyList(), eq(1L)))
                     .willReturn(List.of(buildNormalIngredient()));
-            // weeklyGoalService 기본값이 false이므로 별도 stubbing 불필요
 
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
-            assertThat(result.isWeeklyGoalAchieved()).isFalse();
+            assertThat(result.getReward().getTypes())
+                    .doesNotContain(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
         }
 
         @Test
@@ -251,7 +259,7 @@ public class AiRecipeServiceTest {
         }
 
         @Test
-        @DisplayName("임박 재료 포함 채택으로 USE_EXPIRING 달성 시 weeklyGoalAchieved=true를 반환한다")
+        @DisplayName("임박 재료 포함 채택으로 USE_EXPIRING 달성 시 reward.types에 BONUS_WEEKLY_GOAL_ACHIEVE가 포함된다")
         void 임박재료_USE_EXPIRING_달성_true() {
             given(userIngredientRepository.findAllByIngredientIdInAndUser_UserId(anyList(), eq(1L)))
                     .willReturn(List.of(buildUrgentIngredient()));
@@ -260,19 +268,20 @@ public class AiRecipeServiceTest {
 
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
-            assertThat(result.isWeeklyGoalAchieved()).isTrue();
+            assertThat(result.getReward().getTypes())
+                    .contains(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
         }
 
         @Test
-        @DisplayName("임박 재료 있지만 USE_EXPIRING 미달성 + COOKING 미달성이면 weeklyGoalAchieved=false를 반환한다")
+        @DisplayName("임박 재료 있지만 USE_EXPIRING 미달성 + COOKING 미달성이면 reward.types에 BONUS_WEEKLY_GOAL_ACHIEVE가 없다")
         void 임박재료_USE_EXPIRING_미달성_COOKING_미달성_false() {
             given(userIngredientRepository.findAllByIngredientIdInAndUser_UserId(anyList(), eq(1L)))
                     .willReturn(List.of(buildUrgentIngredient()));
 
-            // 기본값이 false이므로 별도 stubbing 불필요
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
-            assertThat(result.isWeeklyGoalAchieved()).isFalse();
+            assertThat(result.getReward().getTypes())
+                    .doesNotContain(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
         }
     }
 
@@ -291,9 +300,8 @@ public class AiRecipeServiceTest {
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
             assertThat(result.getReward()).isNotNull();
-            assertThat(result.getReward().getGrantedTypes())
+            assertThat(result.getReward().getTypes())
                     .contains(CookieLog.CookieLogType.ONBOARDING_RECIPE);
-            assertThat(result.isRecipeRewardGranted()).isTrue();
         }
 
         @Test
@@ -306,9 +314,8 @@ public class AiRecipeServiceTest {
 
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
-            assertThat(result.getReward().getGrantedTypes())
+            assertThat(result.getReward().getTypes())
                     .contains(CookieLog.CookieLogType.BONUS_URGENT_INGREDIENT_USE);
-            assertThat(result.isUrgentIngredientRewardGranted()).isTrue();
         }
 
         @Test
@@ -327,7 +334,7 @@ public class AiRecipeServiceTest {
             AiRecipeAdoptResponseDto result = aiRecipeService.adoptRecipe(1L, 10L);
 
             assertThat(result.getReward().getGranted()).isFalse();
-            assertThat(result.getReward().getGrantedTypes()).isEmpty();
+            assertThat(result.getReward().getTypes()).isEmpty();
             assertThat(result.getReward().getPoints()).isZero();
         }
 
@@ -359,7 +366,7 @@ public class AiRecipeServiceTest {
                     """;
             session = AiSession.builder()
                     .userId(1L)
-                    .difficulty(Difficulty.EASY)
+                    .feature(Feature.RICE_BOWL)
                     .attemptNumber(1)
                     .isCompleted(false)
                     .userIngredientIds(ingredientsJson)
@@ -379,9 +386,9 @@ public class AiRecipeServiceTest {
             com.cookeep.cookeep.domain.recipe.dto.GeminiRecipeResponseDto response =
                     buildValidGeminiResponse();
 
-            given(geminiService.generateRecipeWithExclusion(
+            given(geminiQueueService.generateRecipeWithExclusion(
                     anyList(),
-                    any(Difficulty.class),
+                    any(Feature.class),
                     anyList(),
                     anyList()
             )).willReturn(response);
@@ -436,7 +443,7 @@ public class AiRecipeServiceTest {
             // Rate Limit에 걸렸으므로 Gemini는 절대 호출되면 안 됨
             verify(geminiService, never()).generateRecipeWithExclusion(
                     anyList(),
-                    any(Difficulty.class),
+                    any(Feature.class),
                     anyList(),
                     anyList()
             );
@@ -481,7 +488,7 @@ public class AiRecipeServiceTest {
             // attemptNumber를 MAX_RETRY_COUNT(5) 이상으로 설정
             session = AiSession.builder()
                     .userId(1L)
-                    .difficulty(Difficulty.EASY)
+                    .feature(Feature.RICE_BOWL)
                     .attemptNumber(5) // MAX_RETRY_COUNT = 5
                     .isCompleted(false)
                     .userIngredientIds("[{\"ingredientId\":1,\"name\":\"양파\",\"quantity\":null,\"unit\":\"개\"}]")
@@ -506,7 +513,7 @@ public class AiRecipeServiceTest {
             // 유저2 세션 추가 세팅
             AiSession session2 = AiSession.builder()
                     .userId(2L)
-                    .difficulty(Difficulty.EASY)
+                    .feature(Feature.RICE_BOWL)
                     .attemptNumber(1)
                     .isCompleted(false)
                     .userIngredientIds("[{\"ingredientId\":1,\"name\":\"양파\",\"quantity\":null,\"unit\":\"개\"}]")

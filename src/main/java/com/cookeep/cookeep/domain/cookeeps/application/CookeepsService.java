@@ -2,13 +2,16 @@ package com.cookeep.cookeep.domain.cookeeps.application;
 
 import com.cookeep.cookeep.api.dto.response.CookeepsOnboardingResponseDto;
 import com.cookeep.cookeep.api.dto.response.CookeepsRecipeDetailResponseDto;
-import com.cookeep.cookeep.api.dto.response.RankingResponseDto;
-import com.cookeep.cookeep.api.dto.response.RankingResponseDto.RecipeRankDto;
-import com.cookeep.cookeep.api.dto.response.RankingResponseDto.WateringRankDto;
+import com.cookeep.cookeep.api.dto.response.RecipeRankingResponseDto;
+import com.cookeep.cookeep.api.dto.response.RecipeRankingResponseDto.RecipeRankDto;
+import com.cookeep.cookeep.api.dto.response.WateringRankingResponseDto;
+import com.cookeep.cookeep.api.dto.response.WateringRankingResponseDto.WateringRankDto;
 import com.cookeep.cookeep.api.dto.response.CookeepsFeedResponseDto;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
 import com.cookeep.cookeep.domain.dailyrecipe.dao.DailyRecipeRepository;
+import com.cookeep.cookeep.domain.dailyrecipe.dao.RecipeBookmarkRepository;
+import com.cookeep.cookeep.domain.dailyrecipe.dao.RecipeLikeRepository;
 
 import com.cookeep.cookeep.domain.dailyrecipe.entity.DailyRecipe;
 import com.cookeep.cookeep.domain.plant.dao.WateringLogRepository;
@@ -37,26 +40,35 @@ public class CookeepsService {
 	private final UserReader userReader;
 	private final WateringLogRepository wateringLogRepository;
 	private final DailyRecipeRepository dailyRecipeRepository;
+	private final RecipeLikeRepository recipeLikeRepository;
+	private final RecipeBookmarkRepository recipeBookmarkRepository;
 	private final RankingCacheService rankingCacheService;
 
 	@Transactional(readOnly = true)
-	public RankingResponseDto getRanking(Long userId) {
+	public WateringRankingResponseDto getWateringRanking(Long userId) {
 		LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
 		LocalDateTime monthEnd = monthStart.plusMonths(1);
 
+		List<WateringRankDto> wateringRanking = rankingCacheService.getWateringRanking(monthStart, monthEnd);
+		Long myWateringCount = wateringLogRepository.countByUserAndMonth(userId, monthStart, monthEnd);
+
+		return WateringRankingResponseDto.builder()
+			.wateringRanking(wateringRanking)
+			.myWateringCount(myWateringCount)
+			.build();
+	}
+
+	@Transactional(readOnly = true)
+	public RecipeRankingResponseDto getRecipeRanking() {
 		LocalDateTime weekStart = LocalDate.now()
 			.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 			.atStartOfDay();
 		LocalDateTime weekEnd = weekStart.plusDays(7);
 
-		List<WateringRankDto> wateringRanking = rankingCacheService.getWateringRanking(monthStart, monthEnd);
 		List<RecipeRankDto> recipeRanking = rankingCacheService.getRecipeRanking(weekStart, weekEnd);
-		Long myWateringCount = wateringLogRepository.countByUserAndMonth(userId, monthStart, monthEnd);
 
-		return RankingResponseDto.builder()
-			.wateringRanking(wateringRanking)
+		return RecipeRankingResponseDto.builder()
 			.recipeRanking(recipeRanking)
-			.myWateringCount(myWateringCount)
 			.build();
 	}
 
@@ -78,6 +90,7 @@ public class CookeepsService {
 
 		return recipes.map(recipe -> CookeepsFeedResponseDto.builder()
 				.dailyRecipeId(recipe.getId())
+				.nickname(recipe.getUser().getNickname())
 				.title(recipe.getTitle())
 				.likeCount(recipe.getLikeCount())
 				.recipeImageUrl(recipe.getRecipeImageUrl())
@@ -101,7 +114,7 @@ public class CookeepsService {
 	}
 
 	@Transactional(readOnly = true)
-	public CookeepsRecipeDetailResponseDto getCookeepsRecipeDetail(Long dailyRecipeId) {
+	public CookeepsRecipeDetailResponseDto getCookeepsRecipeDetail(Long dailyRecipeId, Long userId) {
 		DailyRecipe dailyRecipe = dailyRecipeRepository.findById(dailyRecipeId)
 				.orElseThrow(() -> new AppException(ErrorCode.DAILY_RECIPE_NOT_FOUND));
 
@@ -110,6 +123,11 @@ public class CookeepsService {
 			throw new AppException(ErrorCode.DAILY_RECIPE_NOT_FOUND); // 혹은 권한 에러
 		}
 
-		return CookeepsRecipeDetailResponseDto.from(dailyRecipe);
+		User user = userReader.readById(userId);
+		boolean isMine = dailyRecipe.getUser().getUserId().equals(userId);
+		boolean isLiked = recipeLikeRepository.existsByDailyRecipeAndUser(dailyRecipe, user);
+		boolean isBookmarked = recipeBookmarkRepository.existsByDailyRecipeAndUser(dailyRecipe, user);
+
+		return CookeepsRecipeDetailResponseDto.from(dailyRecipe, isLiked, isBookmarked, isMine);
 	}
 }

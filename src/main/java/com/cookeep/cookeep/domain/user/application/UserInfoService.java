@@ -1,20 +1,21 @@
 package com.cookeep.cookeep.domain.user.application;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import com.cookeep.cookeep.api.dto.request.NicknameUpdateRequestDto;
-import com.cookeep.cookeep.api.dto.request.SendCodeRequestDTO;
-import com.cookeep.cookeep.api.dto.request.UpdateEmailRequestDTO;
-import com.cookeep.cookeep.api.dto.request.UpdateMarketingPushDTO;
-import com.cookeep.cookeep.api.dto.request.UpdatePasswordRequestDTO;
-import com.cookeep.cookeep.api.dto.request.VerifyCodeRequestDTO;
-import com.cookeep.cookeep.api.dto.request.VerifyPasswordRequestDTO;
+import com.cookeep.cookeep.api.dto.request.*;
+import com.cookeep.cookeep.api.dto.response.DislikeIngredientResponseDto;
+import com.cookeep.cookeep.api.dto.response.ProfileImageListResponseDto;
+import com.cookeep.cookeep.api.dto.response.ProfileImageResponseDto;
+import com.cookeep.cookeep.api.dto.response.ReauthenticationResponseDTO;
 import com.cookeep.cookeep.api.dto.response.UserProfileResponseDTO;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
 import com.cookeep.cookeep.domain.user.dao.UserAuthRepository;
 import com.cookeep.cookeep.domain.user.dao.UserRepository;
+import com.cookeep.cookeep.domain.user.entity.ProfileImages;
 import com.cookeep.cookeep.domain.user.entity.Provider;
 import com.cookeep.cookeep.domain.user.entity.User;
 import com.cookeep.cookeep.domain.verification.application.EmailVerificationService;
@@ -38,6 +39,9 @@ public class UserInfoService {
     private final EmailVerificationService emailVerificationService;
     private final UserAuthRepository userAuthRepository;
     private final PasswordEncoder passwordEncoder;
+    private final ProfileImageService profileImageService;
+    private final AuthSessionStore authSessionStore;
+    private final ReauthenticationService reauthenticationService;
 
     // 비밀번호 입력 최대 시도 횟수
     private static final int MAX_ATTEMPTS = 5;
@@ -56,10 +60,12 @@ public class UserInfoService {
             ? user.getPhoneNumber()
             : null;
 
+        // profileImageId -> 기본 1, 바꾼 경우 해당 아이디로
+        String profileImageUrl = profileImageService.resolveUrl(user.getProfileImageId());
 
         return new UserProfileResponseDTO(
             nickname, phoneNumber, email,
-            provider, marketingPush
+            provider, marketingPush, profileImageUrl
         );
     }
 
@@ -109,24 +115,6 @@ public class UserInfoService {
     // 이메일 변경 시 이메일 인증 확인
     @Transactional
     public void verifyChangeEmailCode(Long userId, VerifyCodeRequestDTO verifyCodeRequestDTO) {
-        User user = userReader.readById(userId);
-        String newEmail = verifyCodeRequestDTO.email();
-        String code = verifyCodeRequestDTO.code();
-
-        // 이미 등록된 이메일인지 재확인
-        if (userRepository.existsByEmail(newEmail)) {
-            throw new AppException(ErrorCode.USER_EMAIL_ALREADY_EXISTS);
-        }
-
-        emailVerificationService.verifyCode(newEmail, VerificationPurpose.CHANGE_EMAIL, code);
-
-        user.updateEmail(newEmail);
-    }
-
-    // 이메일 변경
-    @Transactional
-    public void updateMyEmail(Long userId, UpdateEmailRequestDTO updateEmailRequestDTO) {
-
         Provider provider = userAuthRepository.findProviderByUserId(userId);
 
         // 소셜 로그인은 이메일을 변경할 수 없음
@@ -135,7 +123,8 @@ public class UserInfoService {
         }
 
         User user = userReader.readById(userId);
-        String newEmail = updateEmailRequestDTO.email();
+        String newEmail = verifyCodeRequestDTO.email();
+        String code = verifyCodeRequestDTO.code();
 
         String currentEmail = user.getEmail();
 
@@ -149,19 +138,28 @@ public class UserInfoService {
             throw new AppException(ErrorCode.USER_EMAIL_ALREADY_EXISTS);
         }
 
+        emailVerificationService.verifyCode(newEmail, VerificationPurpose.CHANGE_EMAIL, code);
+
         user.updateEmail(newEmail);
     }
 
     // 비밀번호 확인
     // 비밀번호 검증 실패 횟수를 예외 발생 시에도 누적시키기 위해 rollback 제외하였음
     @Transactional(noRollbackFor = AppException.class)
-    public void verifyMyPassword(Long userId, VerifyPasswordRequestDTO verifyPasswordRequestDTO) {
+    public ReauthenticationResponseDTO verifyMyPassword(
+        Long userId,
+        VerifyPasswordRequestDTO verifyPasswordRequestDTO
+    ) {
         User user = userReader.readById(userId);
+        assertLocalPasswordUser(userId);
 
         if (passwordEncoder.matches(verifyPasswordRequestDTO.password(), user.getPassword())) {
+            ReauthenticationResponseDTO response =
+                reauthenticationService.issueForPasswordChange(userId);
+
             // 기존 비밀번호와 일치할 경우 passwordCnt 초기화
             user.updatePasswordCnt(0);
-            return;
+            return response;
         }
 
         // null일 경우 0으로 세팅 후 +1, 값이 있을 경우 해당 값을 가져오고 + 1
@@ -193,49 +191,39 @@ public class UserInfoService {
         );
     }
 
-    // 비밀번호 검증 실패 시 이메일 인증 요청
-    public void sendPasswordVerificationCode(Long userId, SendCodeRequestDTO sendCodeRequestDTO) {
-        User user = userReader.readById(userId);
-        String email = sendCodeRequestDTO.email();
-
-        // 현재 등록된 전화번호와 동일하지 않은 경우
-        if (!email.equals(user.getEmail())) {
-            throw new AppException(ErrorCode.REGISTERED_EMAIL_MISMATCH);
-        }
-
-        emailVerificationService.sendCode(email, VerificationPurpose.PASSWORD_VERIFICATION);
-    }
-
-    // 비밀번호 검증 실패 시 이메일 인증 확인
-    @Transactional
-    public void verifyPasswordVerificationCode(Long userId, VerifyCodeRequestDTO verifyCodeRequestDTO) {
-        User user = userReader.readById(userId);
-        String email = verifyCodeRequestDTO.email();
-        String code = verifyCodeRequestDTO.code();
-
-        // 현재 등록된 이메일과 동일하지 않은 경우
-        if (!email.equals(user.getEmail())) {
-            throw new AppException(ErrorCode.REGISTERED_EMAIL_MISMATCH);
-        }
-
-        emailVerificationService.verifyCode(email, VerificationPurpose.PASSWORD_VERIFICATION, code);
-
-        user.updatePasswordCnt(0);
-    }
-
     // 비밀번호 변경
     @Transactional
-    public void updateMyPassword(Long userId, UpdatePasswordRequestDTO updatePasswordRequestDTO) {
-        User user = userReader.readById(userId);
-
-        String encodedPassword = passwordEncoder.encode(updatePasswordRequestDTO.password());
+    public void updateMyPassword(
+        Long userId,
+        String reauthToken,
+        UpdatePasswordRequestDTO updatePasswordRequestDTO
+    ) {
+        reauthenticationService.assertTokenPresent(reauthToken);
+        User user = userRepository.findByIdForUpdate(userId)
+            .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        assertLocalPasswordUser(userId);
 
         // 기존에 등록되어 있던 비밀번호와 새로 들어온 비밀번호가 동일할 경우
         if (passwordEncoder.matches(updatePasswordRequestDTO.password(), user.getPassword())) {
             throw new AppException(ErrorCode.SAME_AS_PREVIOUS_PASSWORD);
         }
 
+        reauthenticationService.consumeForPasswordChange(userId, reauthToken);
+
+        String encodedPassword = passwordEncoder.encode(updatePasswordRequestDTO.password());
         user.updatePassword(encodedPassword);
+        user.updatePasswordCnt(0);
+        authSessionStore.revoke(userId);
+    }
+
+    private void assertLocalPasswordUser(Long userId) {
+        boolean hasLocalProvider = userAuthRepository.existsByUser_UserIdAndProvider(
+            userId,
+            Provider.LOCAL
+        );
+        if (!hasLocalProvider) {
+            throw new AppException(ErrorCode.SOCIAL_USER_PASSWORD_CHANGE_NOT_ALLOWED);
+        }
     }
 
     // 알림설정 변경
@@ -249,4 +237,31 @@ public class UserInfoService {
 
         user.updateMarketingPush(newMarketingPush);
     }
+
+    // 유저의 비선호식재료 목록 조회
+    @Transactional(readOnly = true)
+    public DislikeIngredientResponseDto getDislikedIngredients(Long userId) {
+        User user = userReader.readById(userId);
+        return DislikeIngredientResponseDto.builder()
+                .dislikedIngredients(user.getDislikedIngredients()) // 없으면 빈 리스트 반환
+                .build();
+    }
+
+    // 유저의 비선호식재료 목록 수정
+    @Transactional
+    public void updateDislikedIngredients(Long userId, DislikeIngredientRequestDto requestDto) {
+        User user = userReader.readById(userId);
+        user.updateDislikedIngredients(requestDto.getDislikedIngredients());
+    }
+
+    @Transactional
+    public void updateProfileImage(Long userId, ProfileImageUpdateRequestDto request) {
+        User user = userReader.readById(userId);
+
+        // 유효한 imageId인지 검증 (1~12 범위 밖이면 예외)
+        ProfileImages.fromId(request.imageId());
+
+        user.updateProfileImage(request.imageId());
+    }
+
 }

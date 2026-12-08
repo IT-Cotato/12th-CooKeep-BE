@@ -13,10 +13,13 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import com.cookeep.cookeep.common.logging.TraceIdFilter;
+import com.cookeep.cookeep.domain.user.application.AuthSessionStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.cookeep.cookeep.security.CustomAccessDeniedHandler;
 import com.cookeep.cookeep.security.CustomAuthenticationEntryPoint;
-import com.cookeep.cookeep.security.JwtAuthenticationFilter;
+import com.cookeep.cookeep.security.SessionJwtAuthenticationFilter;
 import com.cookeep.cookeep.security.JwtTokenProvider;
 
 @Configuration
@@ -24,6 +27,8 @@ import com.cookeep.cookeep.security.JwtTokenProvider;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+	private final AuthSessionStore authSessionStore;
+	private final ObjectMapper objectMapper;
 	private final JwtTokenProvider jwtTokenProvider;
 	private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
 	private final CustomAccessDeniedHandler customAccessDeniedHandler;
@@ -36,10 +41,13 @@ public class SecurityConfig {
 				"https://12th-coo-keep-fe.vercel.app",
 				"https://cookeep.kr",
 				"https://api.cookeep.kr",
-				"https://cookeep.vercel.app"
+				"https://cookeep.vercel.app",
+				"https://dev-api.cookeep.kr"
 		));
 		config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		config.setAllowedHeaders(List.of("*"));
+		// 프론트가 응답의 traceId를 읽을 수 있도록 노출 (장애 제보 시 traceId로 바로 검색)
+		config.setExposedHeaders(List.of(TraceIdFilter.TRACE_ID_HEADER));
 		config.setAllowCredentials(true);
 
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
@@ -82,7 +90,7 @@ public class SecurityConfig {
 
 			// JWT 필터 먼저 실행
 			.addFilterBefore(
-				new JwtAuthenticationFilter(jwtTokenProvider),
+				new SessionJwtAuthenticationFilter(jwtTokenProvider, authSessionStore, objectMapper),
 				UsernamePasswordAuthenticationFilter.class
 			);
 

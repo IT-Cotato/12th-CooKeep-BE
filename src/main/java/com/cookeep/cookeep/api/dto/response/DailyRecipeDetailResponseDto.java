@@ -1,6 +1,7 @@
 package com.cookeep.cookeep.api.dto.response;
 
 import com.cookeep.cookeep.domain.dailyrecipe.entity.DailyRecipe;
+import com.cookeep.cookeep.domain.recipe.entity.Feature;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -29,14 +30,23 @@ public class DailyRecipeDetailResponseDto {
     @JsonRawValue
     private String content;
 
-    @Schema(description = "요리 사진 URL")
+    @Schema(description = "요리 사진 URL (원본, 전체보기에 사용)")
     private String recipeImageUrl;
+
+    @Schema(description = "크롭된 미리보기 사진 URL")
+    private String croppedImageUrl;
 
     @Schema(description = "공개 여부", example = "false")
     private Boolean isPublic;
 
     @Schema(description = "원본 AI 레시피 ID", example = "1")
     private Long aiRecipeId;
+
+    @Schema(description = "요리 종류", example = "RICE_BOWL")
+    private Feature feature;
+
+    @Schema(description = "요리 종류 한글명", example = "밥/덮밥")
+    private String featureName;
 
     @Schema(description = "등록 시각", example = "2026-02-07T14:30:00")
     private LocalDateTime createdAt;
@@ -48,8 +58,11 @@ public class DailyRecipeDetailResponseDto {
                 .description(dailyRecipe.getDescription())
                 .content(dailyRecipe.getContent())
                 .recipeImageUrl(dailyRecipe.getRecipeImageUrl())
+                .croppedImageUrl(dailyRecipe.getCroppedImageUrl())
                 .isPublic(dailyRecipe.getIsPublic())
                 .aiRecipeId(dailyRecipe.getAiRecipe() != null ? dailyRecipe.getAiRecipe().getId() : null)
+                .feature(dailyRecipe.getFeature())
+                .featureName(dailyRecipe.getFeature() != null ? dailyRecipe.getFeature().getDisplayName() : null)
                 .createdAt(dailyRecipe.getCreatedAt())
                 .build();
     }

@@ -50,13 +50,6 @@ public class RecipeBookmarkService {
     }
 
     @Transactional(readOnly = true)
-    public boolean isBookmarked(Long userId, Long dailyRecipeId) {
-        User user = userReader.readById(userId);
-        return recipeBookmarkRepository.existsByDailyRecipeAndUser(
-                dailyRecipeRepository.getReferenceById(dailyRecipeId), user);
-    }
-
-    @Transactional(readOnly = true)
     public Slice<CookeepsFeedResponseDto> getMyBookmarkedRecipes(Long userId, Pageable pageable) {
         User user = userReader.readById(userId);
 
@@ -64,6 +57,7 @@ public class RecipeBookmarkService {
 
         return recipes.map(recipe -> CookeepsFeedResponseDto.builder()
                 .dailyRecipeId(recipe.getId())
+                .nickname(recipe.getUser().getNickname())
                 .title(recipe.getTitle())
                 .likeCount(recipe.getLikeCount())
                 .recipeImageUrl(recipe.getRecipeImageUrl())

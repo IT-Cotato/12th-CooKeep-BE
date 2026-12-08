@@ -11,6 +11,7 @@ import com.cookeep.cookeep.domain.recipe.application.AiRecipeService;
 import com.cookeep.cookeep.api.dto.response.AiRecipeAdoptResponseDto;
 import com.cookeep.cookeep.api.dto.request.AiRecipeRequestDto;
 import com.cookeep.cookeep.api.dto.response.AiRecipeResponseDto;
+import com.cookeep.cookeep.domain.recipe.application.GenerationCancellationRegistry;
 import com.cookeep.cookeep.security.JwtTokenProvider;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -25,6 +26,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 @Tag(
         name = "(MAIN05, 06, 07) AI 레시피",
         description = "AI를 이용한 레시피 생성/채택/조회 API"
@@ -35,59 +38,78 @@ import org.springframework.web.bind.annotation.*;
 public class AiRecipeController {
 
     private final AiRecipeService aiRecipeService;
+    private final GenerationCancellationRegistry cancellationRegistry;
 
     @Operation(
             summary = "(MAIN05-01)AI 레시피 생성",
             description = "유저의 식재료 및 조건을 기반으로 AI에게 레시피를 요청합니다."
     )
     @ApiErrorCodeExamples({
+            ErrorCode.AI_GENERATION_CANCELLED,
             ErrorCode.RECIPE_INGREDIENTS_REQUIRED,
-            ErrorCode.INVALID_DIFFICULTY,
+            ErrorCode.INVALID_FEATURE,
             ErrorCode.INVALID_INGREDIENT_TYPE,
             ErrorCode.INGREDIENT_NOT_FOUND,
             ErrorCode.AI_SEARCH_FAILED,
             ErrorCode.AI_RESPONSE_PARSE_FAILED,
             ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
             ErrorCode.INTERNAL_SERVER_ERROR,
             ErrorCode.UNAUTHORIZED,
-            ErrorCode.AI_RATE_LIMIT_EXCEEDED
+            ErrorCode.USER_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_SERVER_FAILED,
+            ErrorCode.AI_PAYMENT_REQUIRED
     })
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "AI 레시피 생성 성공"),
+            @ApiResponse(responseCode = "200", description = """
+                AI 레시피 생성 성공
+                - 레시피 생성 성공
+                - AI_GENERATION_CANCELLED: 사용자의 요청에 의해 레시피 생성이 정상적으로 중단되었습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "400", description = """
-                    잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
-                    - RECIPE_INGREDIENTS_REQUIRED: 레시피 생성을 위한 재료가 필요합니다.
-                    - INVALID_DIFFICULTY: 유효하지 않은 난이도입니다.
-                    - INVALID_INGREDIENT_TYPE: 유효하지 않은 재료 타입입니다.
-                    """, content = @Content),
+                잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
+                - RECIPE_INGREDIENTS_REQUIRED: 레시피 생성을 위한 재료가 필요합니다.
+                - INVALID_FEATURE: 유효하지 않은 요리 종류입니다.
+                - INVALID_INGREDIENT_TYPE: 유효하지 않은 재료 타입입니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "401", description = """
-                    인증 실패입니다.
-                    - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
-                    """, content = @Content),
+                인증 실패입니다.
+                - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "404", description = """
-                    리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
-                    - INGREDIENT_NOT_FOUND: 유저가 보유한 재료를 찾을 수 없습니다.
-                    """, content = @Content),
+                리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - INGREDIENT_NOT_FOUND: 유저가 보유한 재료를 찾을 수 없습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "429", description = """
-                    AI 토큰 만료입니다.
-                    - AI_RATE_LIMIT_EXCEEDED: AI 요청 횟수를 초과하였습니다.
-                    """, content = @Content),
+                요청 횟수를 초과했습니다.
+                - USER_RATE_LIMIT_EXCEEDED: 1분 내 AI 요청 횟수(3회)를 초과하였습니다.
+                - AI_RATE_LIMIT_EXCEEDED: AI 서버 요청 횟수를 초과하였습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "500", description = """
-                    서버 오류입니다. 다음 오류가 발생할 수 있습니다:
-                    - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
-                    - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
-                    - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
-                    - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
-                    """, content = @Content)
+                서버 오류입니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
+                - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
+                - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
+                - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "503", description = """
+                AI 서비스를 일시적으로 사용할 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SERVER_FAILED: AI 서비스가 일시적으로 불안정합니다. (타임아웃, AI 서버 오류, 네트워크 오류)
+                - AI_PAYMENT_REQUIRED: AI 서비스를 일시적으로 사용할 수 없습니다. (AI 결제/크레딧 문제)
+                """, content = @Content)
     })
     @PostMapping
     public ResponseEntity<AiRecipeResponseDto> generateRecipe(
             @AuthenticationPrincipal(expression = "userId") Long userId,
-            @Valid @RequestBody AiRecipeRequestDto request
+            @Valid @RequestBody AiRecipeRequestDto request,
+            @RequestHeader(value = "X-Request-Id", required = false) String requestId
     ) {
+        String effectiveRequestId = (requestId != null) ? requestId : UUID.randomUUID().toString();
 
         AiRecipeResponseDto response =
-                aiRecipeService.generateRecipe(userId, request);
+                aiRecipeService.generateRecipe(userId, request, effectiveRequestId);
 
         return ResponseEntity.ok(response);
     }
@@ -97,58 +119,80 @@ public class AiRecipeController {
             description = "기존 세션의 식재료 및 조건을 기반으로 AI에게 레시피를 재요청합니다."
     )
     @ApiErrorCodeExamples({
+            ErrorCode.AI_GENERATION_CANCELLED,
             ErrorCode.RECIPE_SESSIONID_REQUIRED,
             ErrorCode.AI_SESSION_NOT_FOUND,
             ErrorCode.SESSION_ALREADY_COMPLETED,
             ErrorCode.AI_RECIPE_CHANGE_LIMIT_EXCEEDED,
-            ErrorCode.SESSION_DIFFICULTY_NOT_FOUND,
+            ErrorCode.SESSION_FEATURE_NOT_FOUND,
             ErrorCode.SESSION_INGREDIENTS_NOT_FOUND,
             ErrorCode.RECIPE_TITLE_PARSE_FAILED,
             ErrorCode.AI_SEARCH_FAILED,
             ErrorCode.AI_RECIPE_TITLE_MISSING,
             ErrorCode.AI_RESPONSE_PARSE_FAILED,
+            ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
             ErrorCode.INTERNAL_SERVER_ERROR,
             ErrorCode.UNAUTHORIZED,
-            ErrorCode.AI_RATE_LIMIT_EXCEEDED
+            ErrorCode.USER_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_SERVER_FAILED,
+            ErrorCode.AI_PAYMENT_REQUIRED
     })
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "AI 레시피 재생성 성공"),
+            @ApiResponse(responseCode = "200", description = """
+                AI 레시피 재생성 성공
+                - 레시피 생성 성공
+                - AI_GENERATION_CANCELLED: 사용자의 요청에 의해 레시피 생성이 정상적으로 중단되었습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "400", description = """
-                    잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
-                    - RECIPE_SESSIONID_REQUIRED: 레시피 요청에 필요한 값이 누락되었습니다.
-                    - SESSION_ALREADY_COMPLETED: 이미 완료된 세션입니다.
-                    - AI_RECIPE_CHANGE_LIMIT_EXCEEDED: 레시피 변경 횟수를 초과했습니다.
-                    - SESSION_DIFFICULTY_NOT_FOUND: 세션의 난이도 정보를 찾을 수 없습니다.
-                    - SESSION_INGREDIENTS_NOT_FOUND: 세션의 재료 정보를 찾을 수 없습니다.
-                    """, content = @Content),
+                잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
+                - RECIPE_SESSIONID_REQUIRED: 레시피 요청에 필요한 값이 누락되었습니다.
+                - SESSION_ALREADY_COMPLETED: 이미 완료된 세션입니다.
+                - AI_RECIPE_CHANGE_LIMIT_EXCEEDED: 레시피 변경 횟수를 초과했습니다.
+                - SESSION_FEATURE_NOT_FOUND: 세션의 요리 종류 정보를 찾을 수 없습니다.
+                - SESSION_INGREDIENTS_NOT_FOUND: 세션의 재료 정보를 찾을 수 없습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "401", description = """
-                    인증 실패입니다.
-                    - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
-                    """, content = @Content),
+                인증 실패입니다.
+                - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "404", description = """
-                    리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
-                    - AI_SESSION_NOT_FOUND: AI 레시피 세션을 찾을 수 없습니다.
-                    - AI_RECIPE_TITLE_MISSING: AI 응답에 레시피 제목이 존재하지 않습니다.
-                    """, content = @Content),
+                리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SESSION_NOT_FOUND: AI 레시피 세션을 찾을 수 없습니다.
+                - AI_RECIPE_TITLE_MISSING: AI 응답에 레시피 제목이 존재하지 않습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "429", description = """
-                    AI 토큰 만료입니다.
-                    - AI_RATE_LIMIT_EXCEEDED: AI 요청 횟수를 초과하였습니다.
-                    """, content = @Content),
+                요청 횟수를 초과했습니다.
+                - USER_RATE_LIMIT_EXCEEDED: 1분 내 AI 요청 횟수(3회)를 초과하였습니다.
+                - AI_RATE_LIMIT_EXCEEDED: AI 서버 요청 횟수를 초과하였습니다.
+                """, content = @Content),
             @ApiResponse(responseCode = "500", description = """
-                    서버 오류입니다. 다음 오류가 발생할 수 있습니다:
-                    - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
-                    - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
-                    - RECIPE_TITLE_PARSE_FAILED: 레시피 제목 파싱에 실패했습니다.
-                    - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
-                    """, content = @Content)
+                서버 오류입니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
+                - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
+                - RECIPE_TITLE_PARSE_FAILED: 레시피 제목 파싱에 실패했습니다.
+                - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
+                - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "503", description = """
+                AI 서비스를 일시적으로 사용할 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SERVER_FAILED: AI 서비스가 일시적으로 불안정합니다. (타임아웃, AI 서버 오류, 네트워크 오류)
+                - AI_PAYMENT_REQUIRED: AI 서비스를 일시적으로 사용할 수 없습니다. (AI 결제/크레딧 문제)
+                """, content = @Content)
     })
     @PostMapping("/retry")
     public ResponseEntity<AiRecipeResponseDto> regenerateRecipe(
             @AuthenticationPrincipal(expression = "userId") Long userId,
-            @Valid @RequestBody AiRecipeRetryDto request
+            @Valid @RequestBody AiRecipeRetryDto request,
+            @RequestHeader(value = "X-Request-Id", required = false) String requestId
     ) {
+
+        String effectiveRequestId = (requestId != null) ? requestId : UUID.randomUUID().toString();
+
         return ResponseEntity.ok(
-                aiRecipeService.regenerateRecipe(userId, request.getSessionId())
+                aiRecipeService.regenerateRecipe(userId, request.getSessionId(), effectiveRequestId)
         );
     }
 
@@ -333,6 +377,190 @@ public class AiRecipeController {
                 request.getTitle()
         );
 
+        return ResponseEntity.ok(DataResponse.ok());
+    }
+
+    @Operation(
+            summary = "(MAIN05-04) AI 랜덤 레시피 생성",
+            description = "유저의 냉장고에 있는 전체 식재료를 기반으로 AI가 재료를 직접 선택하여 레시피를 생성합니다. (feature는 ANY로 고정)"
+    )
+    @ApiErrorCodeExamples({
+            ErrorCode.AI_GENERATION_CANCELLED,
+            ErrorCode.RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH,
+            ErrorCode.INVALID_INGREDIENT_TYPE,
+            ErrorCode.INGREDIENT_NOT_FOUND,
+            ErrorCode.AI_RANDOM_SELECTION_INSUFFICIENT,
+            ErrorCode.AI_RANDOM_INGREDIENT_MISMATCH,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
+            ErrorCode.AI_RECIPE_TITLE_MISSING,
+            ErrorCode.AI_SEARCH_FAILED,
+            ErrorCode.AI_RESPONSE_PARSE_FAILED,
+            ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.INTERNAL_SERVER_ERROR,
+            ErrorCode.UNAUTHORIZED,
+            ErrorCode.USER_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_SERVER_FAILED,
+            ErrorCode.AI_PAYMENT_REQUIRED
+    })
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = """
+                AI 랜덤 레시피 생성 성공
+                - 레시피 생성 성공
+                - AI_GENERATION_CANCELLED: 사용자의 요청에 의해 레시피 생성이 정상적으로 중단되었습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "400", description = """
+                잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
+                - RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH: 랜덤 레시피 생성을 위해 재료가 최소 3개 이상 필요합니다.
+                - INVALID_INGREDIENT_TYPE: 유효하지 않은 재료 타입입니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "401", description = """
+                인증 실패입니다.
+                - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "404", description = """
+                리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - INGREDIENT_NOT_FOUND: 유저가 보유한 재료를 찾을 수 없습니다.
+                - AI_RECIPE_TITLE_MISSING: AI 응답에 레시피 제목이 존재하지 않습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "429", description = """
+                요청 횟수를 초과했습니다.
+                - USER_RATE_LIMIT_EXCEEDED: 1분 내 AI 요청 횟수(3회)를 초과하였습니다.
+                - AI_RATE_LIMIT_EXCEEDED: AI 서버 요청 횟수를 초과하였습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "500", description = """
+                서버 오류입니다. 다음 오류가 발생할 수 있습니다:
+                - AI_RANDOM_SELECTION_INSUFFICIENT: AI가 선택한 재료 개수가 최소 기준(3개) 미달입니다.
+                - AI_RANDOM_INGREDIENT_MISMATCH: AI가 보유하지 않은 재료를 임의로 선택했습니다.
+                - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
+                - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
+                - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
+                - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "503", description = """
+                AI 서비스를 일시적으로 사용할 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SERVER_FAILED: AI 서비스가 일시적으로 불안정합니다. (타임아웃, AI 서버 오류, 네트워크 오류)
+                - AI_PAYMENT_REQUIRED: AI 서비스를 일시적으로 사용할 수 없습니다. (AI 결제/크레딧 문제)
+                """, content = @Content)
+    })
+    @PostMapping("/random")
+    public ResponseEntity<AiRecipeResponseDto> generateRandomRecipe(
+            @AuthenticationPrincipal(expression = "userId") Long userId,
+            @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+
+        String effectiveRequestId = (requestId != null) ? requestId : UUID.randomUUID().toString();
+
+        return ResponseEntity.ok(aiRecipeService.generateRandomRecipe(userId, effectiveRequestId));
+    }
+
+    @Operation(
+            summary = "(MAIN05-05) AI 랜덤 레시피 재요청",
+            description = "기존 랜덤 레시피 세션의 냉장고 식재료를 다시 조회하여 AI에게 새로운 랜덤 레시피를 재요청합니다. (최대 5회)"
+    )
+    @ApiErrorCodeExamples({
+            ErrorCode.AI_GENERATION_CANCELLED,
+            ErrorCode.RECIPE_SESSIONID_REQUIRED,
+            ErrorCode.AI_SESSION_NOT_FOUND,
+            ErrorCode.SESSION_ALREADY_COMPLETED,
+            ErrorCode.AI_RECIPE_CHANGE_LIMIT_EXCEEDED,
+            ErrorCode.RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH,
+            ErrorCode.INVALID_INGREDIENT_TYPE,
+            ErrorCode.INGREDIENT_NOT_FOUND,
+            ErrorCode.RECIPE_TITLE_PARSE_FAILED,
+            ErrorCode.AI_RANDOM_SELECTION_INSUFFICIENT,
+            ErrorCode.AI_RANDOM_INGREDIENT_MISMATCH,
+            ErrorCode.DISLIKED_INGREDIENT_INCLUDED,
+            ErrorCode.AI_RECIPE_TITLE_MISSING,
+            ErrorCode.AI_SEARCH_FAILED,
+            ErrorCode.AI_RESPONSE_PARSE_FAILED,
+            ErrorCode.AI_RESPONSE_INVALID_FORMAT,
+            ErrorCode.INTERNAL_SERVER_ERROR,
+            ErrorCode.UNAUTHORIZED,
+            ErrorCode.USER_RATE_LIMIT_EXCEEDED,
+            ErrorCode.AI_RATE_LIMIT_EXCEEDED
+    })
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = """
+                AI 랜덤 레시피 재생성 성공
+                - 레시피 생성 성공
+                - AI_GENERATION_CANCELLED: 사용자의 요청에 의해 레시피 생성이 정상적으로 중단되었습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "400", description = """
+                잘못된 요청입니다. 다음 오류가 발생할 수 있습니다:
+                - RECIPE_SESSIONID_REQUIRED: 레시피 요청에 필요한 값이 누락되었습니다.
+                - SESSION_ALREADY_COMPLETED: 이미 완료된 세션입니다.
+                - AI_RECIPE_CHANGE_LIMIT_EXCEEDED: 레시피 변경 횟수를 초과했습니다. (5/5)
+                - RANDOM_RECIPE_INGREDIENT_NOT_ENOUGH: 랜덤 레시피 생성을 위해 재료가 최소 3개 이상 필요합니다.
+                - INVALID_INGREDIENT_TYPE: 유효하지 않은 재료 타입입니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "401", description = """
+                인증 실패입니다.
+                - UNAUTHORIZED: 인증 정보가 없거나 유효하지 않습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "404", description = """
+                리소스를 찾을 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SESSION_NOT_FOUND: AI 레시피 세션을 찾을 수 없습니다.
+                - INGREDIENT_NOT_FOUND: 유저가 보유한 재료를 찾을 수 없습니다.
+                - AI_RECIPE_TITLE_MISSING: AI 응답에 레시피 제목이 존재하지 않습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "429", description = """
+                요청 횟수를 초과했습니다.
+                - USER_RATE_LIMIT_EXCEEDED: 1분 내 AI 요청 횟수(3회)를 초과하였습니다.
+                - AI_RATE_LIMIT_EXCEEDED: AI 서버 요청 횟수를 초과하였습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "500", description = """
+                서버 오류입니다. 다음 오류가 발생할 수 있습니다:
+                - RECIPE_TITLE_PARSE_FAILED: 레시피 제목 파싱에 실패했습니다.
+                - AI_RANDOM_SELECTION_INSUFFICIENT: AI가 선택한 재료 개수가 최소 기준(3개) 미달입니다.
+                - AI_RANDOM_INGREDIENT_MISMATCH: AI가 보유하지 않은 재료를 임의로 선택했습니다.
+                - AI_SEARCH_FAILED: AI 요청 또는 저장 처리에 실패했습니다.
+                - AI_RESPONSE_PARSE_FAILED: AI 응답 파싱에 실패했습니다.
+                - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
+                - AI_RESPONSE_INVALID_FORMAT: AI 응답 형식이 올바르지 않습니다.
+                - DISLIKED_INGREDIENT_INCLUDED: AI가 생성한 재료에 비선호 재료가 포함되었습니다.
+                - INTERNAL_SERVER_ERROR: 서버 내부 오류가 발생했습니다.
+                """, content = @Content),
+            @ApiResponse(responseCode = "503", description = """
+                AI 서비스를 일시적으로 사용할 수 없습니다. 다음 오류가 발생할 수 있습니다:
+                - AI_SERVER_FAILED: AI 서비스가 일시적으로 불안정합니다. (타임아웃, AI 서버 오류, 네트워크 오류)
+                - AI_PAYMENT_REQUIRED: AI 서비스를 일시적으로 사용할 수 없습니다. (AI 결제/크레딧 문제)
+                """, content = @Content)
+    })
+    @PostMapping("/random/retry")
+    public ResponseEntity<AiRecipeResponseDto> regenerateRandomRecipe(
+            @AuthenticationPrincipal(expression = "userId") Long userId,
+            @Valid @RequestBody AiRecipeRetryDto request,
+            @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+
+        String effectiveRequestId = (requestId != null) ? requestId : UUID.randomUUID().toString();
+
+        return ResponseEntity.ok(aiRecipeService.regenerateRandomRecipe(userId, request.getSessionId(), effectiveRequestId));
+    }
+
+    @Operation(
+            summary = "(MAIN05-06) AI 레시피 생성 취소",
+            description = "진행 중인 레시피 생성(일반/랜덤, 신규/재요청 공통)을 즉시 중단합니다."
+    )
+    @ApiErrorCodeExamples({
+            ErrorCode.UNAUTHORIZED
+    })
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "성공"),
+            @ApiResponse(responseCode = "401", description = """
+            인증 실패입니다.
+            - UNAUTHORIZED: 인증에 실패했습니다.
+            """, content = @Content)
+    })
+    @PostMapping("/cancel/{requestId}")
+    public ResponseEntity<DataResponse<Void>> cancelGeneration(
+            @AuthenticationPrincipal(expression = "userId") Long userId,
+            @PathVariable String requestId
+    ) {
+        cancellationRegistry.cancel(requestId, userId);
         return ResponseEntity.ok(DataResponse.ok());
     }
 }

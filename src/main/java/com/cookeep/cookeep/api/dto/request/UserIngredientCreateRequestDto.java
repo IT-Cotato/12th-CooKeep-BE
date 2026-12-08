@@ -22,7 +22,7 @@ public class UserIngredientCreateRequestDto {
     @NotNull(message = "식재료 타입은 필수입니다.")
     @Schema(
             description = "식재료 타입 (DEFAULT / CUSTOM)",
-            example = "CUSTOM",
+            example = "DEFAULT",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     private Type type;
@@ -42,7 +42,7 @@ public class UserIngredientCreateRequestDto {
     @Schema(
             description = "수량 단위 (미입력 시 DEFAULT=db값, CUSTOM=PIECE)",
             example = "PIECE",
-            allowableValues = {"PIECE", "PACK", "BAG", "BOTTLE", "BUNDLE", "CAN", "GRAM", "MILLILITER"},
+            allowableValues = {"PIECE", "PACK", "BAG", "BOTTLE", "BUNDLE", "CAN", "GRAM", "MILLILITER", "CUSTOM"},
             requiredMode = Schema.RequiredMode.NOT_REQUIRED
     )
     private Unit unit;
@@ -57,7 +57,7 @@ public class UserIngredientCreateRequestDto {
 
     @Schema(
             description = "소비/만료 날짜 (yyyy-MM-dd). 미입력 시 db expirationDays 기준 계산",
-            example = "2026-03-20",
+            example = "2026-08-20",
             type = "string",
             format = "date",
             requiredMode = Schema.RequiredMode.NOT_REQUIRED

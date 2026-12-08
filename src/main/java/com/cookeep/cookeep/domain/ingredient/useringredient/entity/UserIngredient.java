@@ -39,9 +39,6 @@ public class UserIngredient extends BaseEntity {
     @Column(nullable = false)
     private Unit unit;
 
-    @Column(name = "custom_unit_name", nullable = true)
-    private String customUnitName;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Storage storage;
@@ -61,6 +58,9 @@ public class UserIngredient extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
+
+    @Column(name = "custom_unit_name", nullable = true)
+    private String customUnitName;
 
     @Builder
     public UserIngredient(

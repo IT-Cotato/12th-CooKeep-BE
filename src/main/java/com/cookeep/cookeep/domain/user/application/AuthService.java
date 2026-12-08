@@ -2,7 +2,11 @@ package com.cookeep.cookeep.domain.user.application;
 
 import static com.cookeep.cookeep.domain.user.entity.Provider.*;
 
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
@@ -22,7 +26,6 @@ import com.cookeep.cookeep.api.dto.request.LoginRequestDTO;
 import com.cookeep.cookeep.api.dto.request.ResetPasswordRequestDTO;
 import com.cookeep.cookeep.api.dto.request.SendCodeRequestDTO;
 import com.cookeep.cookeep.api.dto.request.SignupRequestDTO;
-import com.cookeep.cookeep.api.dto.request.TokenRefreshRequestDTO;
 import com.cookeep.cookeep.api.dto.request.VerifyCodeRequestDTO;
 import com.cookeep.cookeep.api.dto.response.SocialLoginResponseDTO;
 import com.cookeep.cookeep.api.dto.response.LoginResponseDTO;
@@ -30,6 +33,7 @@ import com.cookeep.cookeep.api.dto.response.SignUpResponseDTO;
 import com.cookeep.cookeep.api.dto.response.TokenRefreshResponseDTO;
 import com.cookeep.cookeep.domain.cookie.application.CookieService;
 import com.cookeep.cookeep.domain.cookie.entity.CookieLog;
+import com.cookeep.cookeep.domain.user.dto.AuthResult;
 import com.cookeep.cookeep.domain.user.dto.OAuthUserInfoDTO;
 import com.cookeep.cookeep.domain.user.dto.TokenPair;
 import com.cookeep.cookeep.domain.user.entity.Provider;
@@ -38,16 +42,15 @@ import com.cookeep.cookeep.domain.verification.entity.VerificationPurpose;
 import com.cookeep.cookeep.security.JwtTokenProvider;
 import com.cookeep.cookeep.domain.user.dao.UserAuthRepository;
 import com.cookeep.cookeep.domain.user.dao.UserRepository;
-import com.cookeep.cookeep.domain.user.dao.UserSessionRepository;
 import com.cookeep.cookeep.domain.user.entity.NextStep;
 import com.cookeep.cookeep.domain.user.entity.User;
 import com.cookeep.cookeep.domain.user.entity.UserAuth;
-import com.cookeep.cookeep.domain.user.entity.UserSession;
 import com.cookeep.cookeep.domain.user.entity.UserStatus;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
 
 import lombok.RequiredArgsConstructor;
+import com.cookeep.cookeep.security.TokenClaims;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -55,12 +58,15 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class AuthService {
 
+	private static final SecureRandom SESSION_ID_RANDOM = new SecureRandom();
+
 	private final UserRepository userRepository;
 	private final UserAuthRepository userAuthRepository;
-	private final UserSessionRepository userSessionRepository;
+	private final AuthSessionStore authSessionStore;
 	private final JwtTokenProvider jwtTokenProvider;
 	private final UserReader userReader;
 	private final PasswordEncoder passwordEncoder;
+	private final LoginPasswordFailureService loginPasswordFailureService;
 	private final NicknameGenerator nicknameGenerator;
 	private final EmailVerificationService emailVerificationService;
 	private final CookieService cookieService;
@@ -68,38 +74,52 @@ public class AuthService {
 
 	// 액세스 토큰이 만료되었을 경우 리프레쉬 토큰으로 액세스 토큰 갱신
 	@Transactional
-	public TokenRefreshResponseDTO tokenRefresh(TokenRefreshRequestDTO tokenRefreshRequestDTO) {
-		String refreshToken = tokenRefreshRequestDTO.refreshToken();
-
-		validateRefreshToken(refreshToken);
-
-		Long userId = extractUserIdFromRefreshToken(refreshToken);
-
-		UserSession userSession = userSessionRepository.findByUser_UserId(userId)
-			.orElseThrow(() -> new AppException(ErrorCode.INVALID_REFRESH_TOKEN));
-
-		// request로 들어온 리프레쉬 토큰이 DB에 저장되어있는 리프레쉬 토큰과 동일한지 검증
-		if (!userSession.getRefreshToken().equals(refreshToken)) {
+	public AuthResult<TokenRefreshResponseDTO> tokenRefresh(String refreshToken) {
+		if (refreshToken == null || refreshToken.isBlank()) {
 			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN);
 		}
 
-		User user = userReader.readById(userId);
+		TokenClaims claims;
+		try {
+			claims = jwtTokenProvider.parseRefreshToken(refreshToken);
+		} catch (RuntimeException e) {
+			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN);
+		}
+
+		User user = userReader.readById(claims.userId());
+		assertTokenIssuable(user);
+
+		Duration remainingTtl = Duration.between(Instant.now(), claims.expiresAt());
+		if (remainingTtl.isZero() || remainingTtl.isNegative()) {
+			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN);
+		}
+
+		String nextRefreshToken = jwtTokenProvider.createRefreshToken(
+			claims.userId(),
+			claims.sessionId(),
+			claims.expiresAt()
+		);
+
+		RefreshRotationResult rotationResult = authSessionStore.rotate(
+			claims.userId(),
+			claims.sessionId(),
+			refreshToken,
+			nextRefreshToken
+		);
+
+		if (rotationResult == RefreshRotationResult.REUSE_DETECTED) {
+			throw new AppException(ErrorCode.REFRESH_TOKEN_REUSE_DETECTED);
+		}
+		if (rotationResult != RefreshRotationResult.ROTATED) {
+			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN);
+		}
+
 		boolean isRewarded = issueComebackReward(user);
 		user.updateLastAccessAt(LocalDateTime.now());
 
-		// 새로운 액세스토큰 발급
-		String accessToken = jwtTokenProvider.createAccessToken(user.getUserId());
-
-		return new TokenRefreshResponseDTO(accessToken, isRewarded);
-	}
-
-	private void validateRefreshToken(String refreshToken) {
-		// 위조/서명오류/만료된 리프레쉬 토큰인지 검증
-		boolean valid = jwtTokenProvider.validateToken(refreshToken, true);
-
-		if (!valid) {
-			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN); // 만료/위조/서명오류
-		}
+		String accessToken = jwtTokenProvider.createAccessToken(user.getUserId(), claims.sessionId());
+		TokenRefreshResponseDTO response = new TokenRefreshResponseDTO(accessToken, isRewarded);
+		return new AuthResult<>(response, nextRefreshToken, Math.max(1, remainingTtl.toSeconds()));
 	}
 
 	private boolean issueComebackReward(User user) {
@@ -124,37 +144,50 @@ public class AuthService {
 		return true;
 	}
 
-	private Long extractUserIdFromRefreshToken(String refreshToken) {
-		// 리프레쉬 토큰에서 UserId 추출
-		try {
-			return jwtTokenProvider.getUserId(refreshToken, true);
-		} catch (Exception e) {
-			throw new AppException(ErrorCode.INVALID_REFRESH_TOKEN);
-		}
-	}
 
 	private TokenPair issueTokensAndUpsertSession(User user) {
-		// 기존 구독 삭제 (새 기기로 갱신)
-		//webPushSubscriptionRepository.deleteAllByUser_UserId(user.getUserId());
+		assertTokenIssuable(user);
 
 		boolean isRewarded = issueComebackReward(user);
 		user.updateLastAccessAt(LocalDateTime.now());
 
-		// 액세스 토큰, 리프레쉬 토큰 발급
-		String accessToken = jwtTokenProvider.createAccessToken(user.getUserId());
-		String refreshToken = jwtTokenProvider.createRefreshToken(user.getUserId());
+		String sessionId = generateSessionId();
+		Instant refreshExpiresAt = Instant.now()
+			.plus(AuthSessionPolicy.REFRESH_TOKEN_TTL)
+			.truncatedTo(ChronoUnit.SECONDS);
+		String accessToken = jwtTokenProvider.createAccessToken(user.getUserId(), sessionId);
+		String refreshToken = jwtTokenProvider.createRefreshToken(
+			user.getUserId(),
+			sessionId,
+			refreshExpiresAt
+		);
 
-		// userSession 존재하는지 조회, 없으면 생성
-		UserSession userSession = userSessionRepository.findByUser(user)
-			.orElseGet(() -> UserSession.builder()
-				.user(user)
-				.build());
-
-		userSession.update(refreshToken, LocalDateTime.now().plusDays(14));
-
-		userSessionRepository.save(userSession);
+		authSessionStore.create(
+			user.getUserId(),
+			sessionId,
+			refreshToken,
+			refreshExpiresAt
+		);
 
 		return new TokenPair(accessToken, refreshToken, isRewarded);
+	}
+
+	private String generateSessionId() {
+		byte[] bytes = new byte[AuthSessionPolicy.SESSION_ID_BYTES];
+		SESSION_ID_RANDOM.nextBytes(bytes);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+	}
+
+	// 사용자가 새로운 토큰을 발급받을 수 있는 상태인지 검증
+	// LOCK, WITHDRAWN 상태일 경우 토큰 발급 제한
+	private void assertTokenIssuable(User user) {
+		if (user.getUserStatus() == UserStatus.LOCK) {
+			throw new AppException(ErrorCode.USER_ACCOUNT_LOCKED);
+		}
+
+		if (user.getUserStatus() == UserStatus.WITHDRAWN) {
+			throw new AppException(ErrorCode.USER_ACCOUNT_WITHDRAWN);
+		}
 	}
 
 	// 닉네임 제약 위반 시 재시도 횟수를 제한하기 위한 값 (무한 반복 방지)
@@ -172,7 +205,7 @@ public class AuthService {
 
 	// 소셜 로그인
 	@Transactional
-	public SocialLoginResponseDTO socialLogin(Provider provider, String code, String redirectUri) {
+	public AuthResult<SocialLoginResponseDTO> socialLogin(Provider provider, String code, String redirectUri) {
 		// provider 타입에 따라 KakaoOAuthProvider 또는 GoogleOAuthProvider 반환
 		OAuthProvider oAuthProvider = getProvider(provider);
 		String accessToken = oAuthProvider.getAccessToken(code, redirectUri);
@@ -188,9 +221,40 @@ public class AuthService {
 		// 신규 유저일 경우 User, UserAuth값을 새롭게 생성함
 		UserAuth userAuth = existingUserAuth
 			.orElseGet(() -> {
+
+				Optional<User> existingUser = userRepository.findByEmail(email);
+
+
+				if (existingUser.isPresent()) {
+					// 해당 provider의 UserAuth가 없으면 기존 유저에 연결 생성
+					User user = existingUser.get();
+					return userAuthRepository.findByProviderAndUser(provider, user)
+							.orElseGet(() -> userAuthRepository.save(
+									UserAuth.builder()
+											.user(user)
+											.provider(provider)
+											.providerUserId(socialId)
+											.build()));
+				}
+
+				// 완전히 신규 유저만 user + userAuth 모두 생성
+				User newUser = createSocialUser(email);
+				return userAuthRepository.save(
+						UserAuth.builder()
+								.user(newUser)
+								.provider(provider)
+								.providerUserId(socialId)
+								.build());
+
+				/*
 				// 동일한 이메일로 가입된 User가 존재하는지 확인
 				// 존재하지 않을 경우 새로운 유저 생성
+				// 기존 이메일 계정이 LOCK/WITHDRAWN일 경우 새로운 소셜 계정 연결이 생기는 걸 막음
 				User user = userRepository.findByEmail(email)
+					.map(existingUser -> {
+						assertTokenIssuable(existingUser);
+						return existingUser;
+					})
 					.orElseGet(() -> createSocialUser(email));
 
 				// 기존 유저든 신규 유저든 UserAuth가 추가됨
@@ -200,6 +264,8 @@ public class AuthService {
 						.provider(provider)
 						.providerUserId(socialId)
 						.build());
+
+				 */
 			});
 
 		User user = userAuth.getUser();
@@ -220,9 +286,15 @@ public class AuthService {
 				: NextStep.ONBOARDING;
 		}
 
-		return new SocialLoginResponseDTO(
-			user.getUserId(), tokenPair.accessToken(), tokenPair.refreshToken(),
+		SocialLoginResponseDTO response = new SocialLoginResponseDTO(
+			user.getUserId(), tokenPair.accessToken(),
 			userStatus, nextStep, tokenPair.isRewarded()
+		);
+
+		return new AuthResult<>(
+			response,
+			tokenPair.refreshToken(),
+			AuthSessionPolicy.REFRESH_TOKEN_TTL.toSeconds()
 		);
 	}
 
@@ -291,12 +363,45 @@ public class AuthService {
 		emailVerificationService.verifyCode(email, VerificationPurpose.RESET_PASSWORD, code);
 	}
 
+	// 비밀번호 검증 실패로 인해 계정이 LOCK된 경우 이메일 인증 요청
 	@Transactional
-	public SignUpResponseDTO signUp(SignupRequestDTO signupRequestDTO) {
+	public void sendAccountUnlockCode(SendCodeRequestDTO sendCodeRequestDTO) {
+		User user = userRepository.findByEmail(sendCodeRequestDTO.email())
+			.orElseThrow(() -> new AppException(ErrorCode.EMAIL_NOT_REGISTERED));
+
+		if (user.getUserStatus() == UserStatus.WITHDRAWN) {
+			throw new AppException(ErrorCode.USER_ACCOUNT_WITHDRAWN);
+		}
+
+		emailVerificationService.sendCode(user.getEmail(), VerificationPurpose.PASSWORD_VERIFICATION);
+	}
+
+	// 비밀번호 검증 실패로 인해 계정이 LOCK된 경우 이메일 인증 확인
+	@Transactional
+	public void verifyAccountUnlockCode(VerifyCodeRequestDTO verifyCodeRequestDTO) {
+		User user = userRepository.findByEmail(verifyCodeRequestDTO.email())
+			.orElseThrow(() -> new AppException(ErrorCode.EMAIL_NOT_REGISTERED));
+
+		if (user.getUserStatus() == UserStatus.WITHDRAWN) {
+			throw new AppException(ErrorCode.USER_ACCOUNT_WITHDRAWN);
+		}
+
+		emailVerificationService.verifyCode(
+			verifyCodeRequestDTO.email(), VerificationPurpose.PASSWORD_VERIFICATION, verifyCodeRequestDTO.code()
+		);
+
+		user.updatePasswordCnt(0);
+		user.updateUserStatus(UserStatus.ACTIVE);
+	}
+
+	@Transactional
+	public AuthResult<SignUpResponseDTO> signUp(SignupRequestDTO signupRequestDTO) {
 		String email = signupRequestDTO.email();
 
 		// 이메일 중복 검증 진행
 		checkEmail(email);
+
+		emailVerificationService.assertVerified(email, VerificationPurpose.SIGNUP);
 
 		String encodedPassword = passwordEncoder.encode(signupRequestDTO.password());
 
@@ -344,8 +449,14 @@ public class AuthService {
 				.provider(LOCAL)
 				.build());
 
-		return new SignUpResponseDTO(
-			user.getUserId(), tokenPair.accessToken(), tokenPair.refreshToken()
+		SignUpResponseDTO response = new SignUpResponseDTO(
+			user.getUserId(), tokenPair.accessToken()
+		);
+
+		return new AuthResult<>(
+			response,
+			tokenPair.refreshToken(),
+			AuthSessionPolicy.REFRESH_TOKEN_TTL.toSeconds()
 		);
 	}
 
@@ -397,7 +508,7 @@ public class AuthService {
 	}
 
 	@Transactional
-	public LoginResponseDTO login(LoginRequestDTO loginRequestDTO) {
+	public AuthResult<LoginResponseDTO> login(LoginRequestDTO loginRequestDTO) {
 		String email = loginRequestDTO.email();
 		String password = loginRequestDTO.password();
 
@@ -405,17 +516,49 @@ public class AuthService {
 		User user = userRepository.findByEmail(email)
 			.orElseThrow(() -> new AppException(ErrorCode.EMAIL_NOT_REGISTERED));
 
+		// 사용자가 새로운 토큰을 발급 받을 수 있는 상태인지 검증
+		// LOCK, WITHDRAWN 상태일 경우 예외 발생
+		assertTokenIssuable(user);
+
 		// 비밀번호가 틀렸을 경우
 		if (!passwordEncoder.matches(password, user.getPassword())) {
-			throw new AppException(ErrorCode.AUTH_PASSWORD_MISMATCH);
+			int passwordCnt = loginPasswordFailureService.increasePasswordFailCount(user.getUserId());
+
+			// 지정된 최대 횟수를 초과한 경우
+			if (passwordCnt >= LoginPasswordFailureService.MAX_PASSWORD_ATTEMPTS) {
+				throw new AppException(
+					ErrorCode.PASSWORD_VERIFICATION_LOCKED,
+					Map.of(
+						"failedCount", String.valueOf(LoginPasswordFailureService.MAX_PASSWORD_ATTEMPTS),
+						"maxCount", String.valueOf(LoginPasswordFailureService.MAX_PASSWORD_ATTEMPTS)
+					)
+				);
+			}
+
+			// 최대 횟수 미만일 경우 실패 횟수만 누적하고 AUTH_PASSWORD_MISMATCH로 응답
+			throw new AppException(
+				ErrorCode.AUTH_PASSWORD_MISMATCH,
+				Map.of(
+					"failedCount", String.valueOf(passwordCnt),
+					"maxCount", String.valueOf(LoginPasswordFailureService.MAX_PASSWORD_ATTEMPTS)
+				)
+			);
 		}
 
+		// 로그인에 성공한 경우 비밀번호 검증 실패 횟수 초기화
+		user.updatePasswordCnt(0);
 		TokenPair tokenPair = issueTokensAndUpsertSession(user);
 
 		UserStatus userStatus = user.getUserStatus();
 
-		return new LoginResponseDTO(
-			user.getUserId(), tokenPair.accessToken(), tokenPair.refreshToken(), userStatus, tokenPair.isRewarded()
+		LoginResponseDTO response = new LoginResponseDTO(
+			user.getUserId(), tokenPair.accessToken(), userStatus, tokenPair.isRewarded()
+		);
+
+		return new AuthResult<>(
+			response,
+			tokenPair.refreshToken(),
+			AuthSessionPolicy.REFRESH_TOKEN_TTL.toSeconds()
 		);
 	}
 
@@ -436,12 +579,13 @@ public class AuthService {
 		}
 
 		user.updatePassword(encodedPassword);
+		authSessionStore.revoke(user.getUserId());
 	}
 
 	@Transactional
 	public void logout(Long userId) {
 		// 로그아웃 시 refreshToken 저장된 userSession 폐기
-		userSessionRepository.deleteByUser_UserId(userId);
+		authSessionStore.revoke(userId);
 
 		// 알림 구독 삭제
 		webPushSubscriptionRepository.deleteAllByUser_UserId(userId);
@@ -453,14 +597,14 @@ public class AuthService {
 
 		// 멱등성 보장을 위해 이미 탈퇴된 회원은 성공 처리
 		if (user.getUserStatus() == UserStatus.WITHDRAWN) {
-			userSessionRepository.deleteByUser_UserId(userId);
+			authSessionStore.revoke(userId);
 			return;
 		}
 
 		user.withdraw();
 
 		// 탈퇴 시 refreshToken도 함께 무효화
-		userSessionRepository.deleteByUser_UserId(userId);
+		authSessionStore.revoke(userId);
 		// 알림 구독 삭제
 		webPushSubscriptionRepository.deleteAllByUser_UserId(userId);
 	}

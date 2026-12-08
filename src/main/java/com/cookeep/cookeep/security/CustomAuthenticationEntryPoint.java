@@ -15,7 +15,9 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class CustomAuthenticationEntryPoint implements AuthenticationEntryPoint {
@@ -28,6 +30,10 @@ public class CustomAuthenticationEntryPoint implements AuthenticationEntryPoint 
 		AuthenticationException authException) throws IOException {
 
 		ErrorCode errorCode = ErrorCode.UNAUTHORIZED;
+
+		// 필터 단계에서 막힌 요청은 GlobalExceptionHandler까지 오지 않으므로 여기서 한 줄 남긴다 (4xx라 WARN)
+		log.warn("요청 실패 {} {} -> {} {} (인증 실패: {})", request.getMethod(), request.getRequestURI(),
+			errorCode.getHttpStatus().value(), errorCode.getCode(), authException.getMessage());
 
 		ErrorResponse body = ErrorResponse.of(errorCode, request);
 

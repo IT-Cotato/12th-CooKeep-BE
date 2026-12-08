@@ -2,8 +2,16 @@ package com.cookeep.cookeep.domain.cookeeps.application;
 
 import com.cookeep.cookeep.api.dto.response.CookeepsFeedResponseDto;
 import com.cookeep.cookeep.api.dto.response.CookeepsOnboardingResponseDto;
-import com.cookeep.cookeep.api.dto.response.RankingResponseDto;
+import com.cookeep.cookeep.api.dto.response.CookeepsRecipeDetailResponseDto;
+import com.cookeep.cookeep.api.dto.response.RecipeRankingResponseDto;
+import com.cookeep.cookeep.api.dto.response.RecipeRankingResponseDto.RecipeRankDto;
+import com.cookeep.cookeep.api.dto.response.WateringRankingResponseDto;
+import com.cookeep.cookeep.api.dto.response.WateringRankingResponseDto.WateringRankDto;
+import com.cookeep.cookeep.common.exception.AppException;
+import com.cookeep.cookeep.common.exception.ErrorCode;
 import com.cookeep.cookeep.domain.dailyrecipe.dao.DailyRecipeRepository;
+import com.cookeep.cookeep.domain.dailyrecipe.dao.RecipeBookmarkRepository;
+import com.cookeep.cookeep.domain.dailyrecipe.dao.RecipeLikeRepository;
 import com.cookeep.cookeep.domain.dailyrecipe.entity.DailyRecipe;
 import com.cookeep.cookeep.domain.plant.dao.WateringLogRepository;
 import com.cookeep.cookeep.domain.user.application.UserReader;
@@ -29,10 +37,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
@@ -45,6 +54,9 @@ class CookeepsServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private WateringLogRepository wateringLogRepository;
     @Mock private DailyRecipeRepository dailyRecipeRepository;
+    @Mock private RecipeLikeRepository recipeLikeRepository;
+    @Mock private RecipeBookmarkRepository recipeBookmarkRepository;
+    @Mock private RankingCacheService rankingCacheService;
 
     @InjectMocks
     private CookeepsService cookeepsService;
@@ -53,24 +65,23 @@ class CookeepsServiceTest {
 
     @BeforeEach
     void setUp() {
-        given(wateringLogRepository.findTopWateringUsers(any(), any(), any())).willReturn(List.of());
+        given(rankingCacheService.getWateringRanking(any(), any())).willReturn(List.of());
         given(wateringLogRepository.countByUserAndMonth(any(), any(), any())).willReturn(0L);
-        given(dailyRecipeRepository.findTopRankedRecipes(any(), any(), any())).willReturn(List.of());
+        given(rankingCacheService.getRecipeRanking(any(), any())).willReturn(List.of());
     }
 
     @Nested
-    @DisplayName("getRanking - 물주기 랭킹 월별 기준")
-    class WateringRanking {
+    @DisplayName("getWateringRanking - 물주기 랭킹 월별 기준")
+    class GetWateringRanking {
 
         @Test
         @DisplayName("물주기 랭킹 조회 시 이번 달 1일 00:00:00부터 다음 달 1일 00:00:00 범위로 조회한다")
         void 물주기_랭킹_이번달_범위로_조회() {
-            cookeepsService.getRanking(USER_ID);
+            cookeepsService.getWateringRanking(USER_ID);
 
             ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
             ArgumentCaptor<LocalDateTime> endCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
-            verify(wateringLogRepository).findTopWateringUsers(
-                    startCaptor.capture(), endCaptor.capture(), any(Pageable.class));
+            verify(rankingCacheService).getWateringRanking(startCaptor.capture(), endCaptor.capture());
 
             LocalDateTime expectedStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
             LocalDateTime expectedEnd = expectedStart.plusMonths(1);
@@ -80,56 +91,31 @@ class CookeepsServiceTest {
         }
 
         @Test
-        @DisplayName("물주기 랭킹은 상위 3명을 1~3위 순위와 함께 반환한다")
-        void 물주기_랭킹_상위3명_순위반환() {
-            User user1 = User.builder().nickname("유저1").build();
-            User user2 = User.builder().nickname("유저2").build();
-            User user3 = User.builder().nickname("유저3").build();
+        @DisplayName("rankingCacheService가 반환한 순위를 그대로 전달한다")
+        void 물주기_랭킹_결과_그대로_전달() {
+            List<WateringRankDto> ranking = List.of(
+                    WateringRankDto.builder().rank(1).nickname("유저1").wateringCount(10L).build(),
+                    WateringRankDto.builder().rank(2).nickname("유저2").wateringCount(7L).build(),
+                    WateringRankDto.builder().rank(3).nickname("유저3").wateringCount(5L).build()
+            );
+            given(rankingCacheService.getWateringRanking(any(), any())).willReturn(ranking);
 
-            List<Object[]> rows = new ArrayList<>();
-            rows.add(new Object[]{user1, 10L});
-            rows.add(new Object[]{user2, 7L});
-            rows.add(new Object[]{user3, 5L});
-            given(wateringLogRepository.findTopWateringUsers(any(), any(), any())).willReturn(rows);
+            WateringRankingResponseDto result = cookeepsService.getWateringRanking(USER_ID);
 
-            RankingResponseDto result = cookeepsService.getRanking(USER_ID);
-
-            List<RankingResponseDto.WateringRankDto> ranking = result.getWateringRanking();
-            assertThat(ranking).hasSize(3);
-            assertThat(ranking.get(0).getRank()).isEqualTo(1);
-            assertThat(ranking.get(0).getNickname()).isEqualTo("유저1");
-            assertThat(ranking.get(0).getWateringCount()).isEqualTo(10L);
-            assertThat(ranking.get(1).getRank()).isEqualTo(2);
-            assertThat(ranking.get(1).getNickname()).isEqualTo("유저2");
-            assertThat(ranking.get(2).getRank()).isEqualTo(3);
-            assertThat(ranking.get(2).getNickname()).isEqualTo("유저3");
+            assertThat(result.getWateringRanking()).isEqualTo(ranking);
         }
 
         @Test
         @DisplayName("이번 달 물주기 기록이 없으면 빈 리스트를 반환한다")
         void 물주기_없는경우_빈리스트_반환() {
-            RankingResponseDto result = cookeepsService.getRanking(USER_ID);
+            WateringRankingResponseDto result = cookeepsService.getWateringRanking(USER_ID);
 
             assertThat(result.getWateringRanking()).isEmpty();
-        }
-
-        @Test
-        @DisplayName("프로필 식물이 없는 유저는 profileImageUrl이 null로 반환된다")
-        void 프로필식물_없는유저_profileImageUrl_null() {
-            User user = User.builder().nickname("유저").build();
-
-            List<Object[]> rows = new ArrayList<>();
-            rows.add(new Object[]{user, 5L});
-            given(wateringLogRepository.findTopWateringUsers(any(), any(), any())).willReturn(rows);
-
-            RankingResponseDto result = cookeepsService.getRanking(USER_ID);
-
-            assertThat(result.getWateringRanking().get(0).getProfileImageUrl()).isNull();
         }
     }
 
     @Nested
-    @DisplayName("getRanking - 나의 이번달 물주기 횟수")
+    @DisplayName("getWateringRanking - 나의 이번달 물주기 횟수")
     class MyWateringCount {
 
         @Test
@@ -137,7 +123,7 @@ class CookeepsServiceTest {
         void 나의_이번달_물주기_횟수_반환() {
             given(wateringLogRepository.countByUserAndMonth(any(), any(), any())).willReturn(12L);
 
-            RankingResponseDto result = cookeepsService.getRanking(USER_ID);
+            WateringRankingResponseDto result = cookeepsService.getWateringRanking(USER_ID);
 
             assertThat(result.getMyWateringCount()).isEqualTo(12L);
         }
@@ -145,7 +131,7 @@ class CookeepsServiceTest {
         @Test
         @DisplayName("나의 물주기 횟수 조회 시 이번 달 1일 00:00:00부터 다음 달 1일 00:00:00 범위와 userId로 조회한다")
         void 나의_물주기_횟수_이번달_범위_및_userId로_조회() {
-            cookeepsService.getRanking(USER_ID);
+            cookeepsService.getWateringRanking(USER_ID);
 
             ArgumentCaptor<Long> userIdCaptor = ArgumentCaptor.forClass(Long.class);
             ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
@@ -163,27 +149,40 @@ class CookeepsServiceTest {
         @Test
         @DisplayName("이번 달 물주기 기록이 없으면 0을 반환한다")
         void 이번달_물주기_없으면_0_반환() {
-            RankingResponseDto result = cookeepsService.getRanking(USER_ID);
+            WateringRankingResponseDto result = cookeepsService.getWateringRanking(USER_ID);
 
             assertThat(result.getMyWateringCount()).isEqualTo(0L);
         }
     }
 
     @Nested
-    @DisplayName("getRanking - 레시피 랭킹 주별 기준 유지")
-    class RecipeRanking {
+    @DisplayName("getRecipeRanking - 레시피 랭킹 주별 기준")
+    class GetRecipeRanking {
 
         @Test
         @DisplayName("레시피 랭킹 조회 시 이번 주 월요일 00:00:00부터 정확히 7일 범위로 조회한다")
         void 레시피_랭킹_이번주_7일_범위로_조회() {
-            cookeepsService.getRanking(USER_ID);
+            cookeepsService.getRecipeRanking();
 
             ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
             ArgumentCaptor<LocalDateTime> endCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
-            verify(dailyRecipeRepository).findTopRankedRecipes(
-                    startCaptor.capture(), endCaptor.capture(), any(Pageable.class));
+            verify(rankingCacheService).getRecipeRanking(startCaptor.capture(), endCaptor.capture());
 
             assertThat(endCaptor.getValue()).isEqualTo(startCaptor.getValue().plusDays(7));
+        }
+
+        @Test
+        @DisplayName("rankingCacheService가 반환한 레시피 순위를 그대로 전달한다")
+        void 레시피_랭킹_결과_그대로_전달() {
+            List<RecipeRankDto> ranking = List.of(
+                    RecipeRankDto.builder().dailyRecipeId(1L).rank(1).nickname("유저1")
+                            .title("된장찌개").likeCount(10L).description("맛있어요").build()
+            );
+            given(rankingCacheService.getRecipeRanking(any(), any())).willReturn(ranking);
+
+            RecipeRankingResponseDto result = cookeepsService.getRecipeRanking();
+
+            assertThat(result.getRecipeRanking()).isEqualTo(ranking);
         }
     }
 
@@ -367,6 +366,7 @@ class CookeepsServiceTest {
 
             CookeepsFeedResponseDto dto = result.getContent().get(0);
             assertThat(dto.getDailyRecipeId()).isEqualTo(42L);
+            assertThat(dto.getNickname()).isEqualTo("테스터");
             assertThat(dto.getTitle()).isEqualTo("된장찌개");
             assertThat(dto.getLikeCount()).isEqualTo(15);
             assertThat(dto.getRecipeImageUrl()).isEqualTo("https://example.com/img.jpg");
@@ -383,6 +383,102 @@ class CookeepsServiceTest {
             Slice<CookeepsFeedResponseDto> result = cookeepsService.getAllRecipes("latest", PageRequest.of(0, 10));
 
             assertThat(result.getContent().get(0).getRecipeImageUrl()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("getCookeepsRecipeDetail - 쿠킵스 레시피 상세 조회 (viewer 상태)")
+    class GetCookeepsRecipeDetail {
+
+        private static final Long AUTHOR_ID = 10L;
+        private static final Long RECIPE_ID = 100L;
+
+        private User viewer;
+        private User author;
+
+        @BeforeEach
+        void setUp() {
+            viewer = User.builder().userId(USER_ID).nickname("조회자").build();
+            author = User.builder().userId(AUTHOR_ID).nickname("작성자").build();
+            given(userReader.readById(USER_ID)).willReturn(viewer);
+        }
+
+        private DailyRecipe buildRecipe(User writer, boolean isPublic) {
+            return DailyRecipe.builder()
+                    .id(RECIPE_ID)
+                    .title("된장찌개")
+                    .content("{}")
+                    .isPublic(isPublic)
+                    .likeCount(3)
+                    .user(writer)
+                    .build();
+        }
+
+        @Test
+        @DisplayName("타인의 공개 레시피에 좋아요/북마크를 하지 않았다면 isLiked, isBookmarked는 false이고 canLike, canBookmark는 true이다")
+        void 타인_레시피_상태없음() {
+            DailyRecipe recipe = buildRecipe(author, true);
+            given(dailyRecipeRepository.findById(RECIPE_ID)).willReturn(Optional.of(recipe));
+            given(recipeLikeRepository.existsByDailyRecipeAndUser(recipe, viewer)).willReturn(false);
+            given(recipeBookmarkRepository.existsByDailyRecipeAndUser(recipe, viewer)).willReturn(false);
+
+            CookeepsRecipeDetailResponseDto dto = cookeepsService.getCookeepsRecipeDetail(RECIPE_ID, USER_ID);
+
+            assertThat(dto.getIsLiked()).isFalse();
+            assertThat(dto.getIsBookmarked()).isFalse();
+            assertThat(dto.getCanLike()).isTrue();
+            assertThat(dto.getCanBookmark()).isTrue();
+        }
+
+        @Test
+        @DisplayName("타인의 공개 레시피에 이미 좋아요/북마크를 했다면 isLiked, isBookmarked는 true이고 canLike, canBookmark도 true이다")
+        void 타인_레시피_이미_좋아요_북마크() {
+            DailyRecipe recipe = buildRecipe(author, true);
+            given(dailyRecipeRepository.findById(RECIPE_ID)).willReturn(Optional.of(recipe));
+            given(recipeLikeRepository.existsByDailyRecipeAndUser(recipe, viewer)).willReturn(true);
+            given(recipeBookmarkRepository.existsByDailyRecipeAndUser(recipe, viewer)).willReturn(true);
+
+            CookeepsRecipeDetailResponseDto dto = cookeepsService.getCookeepsRecipeDetail(RECIPE_ID, USER_ID);
+
+            assertThat(dto.getIsLiked()).isTrue();
+            assertThat(dto.getIsBookmarked()).isTrue();
+            assertThat(dto.getCanLike()).isTrue();
+            assertThat(dto.getCanBookmark()).isTrue();
+        }
+
+        @Test
+        @DisplayName("본인 레시피는 canLike, canBookmark가 false이다")
+        void 본인_레시피는_누를_수_없다() {
+            DailyRecipe recipe = buildRecipe(viewer, true);
+            given(dailyRecipeRepository.findById(RECIPE_ID)).willReturn(Optional.of(recipe));
+
+            CookeepsRecipeDetailResponseDto dto = cookeepsService.getCookeepsRecipeDetail(RECIPE_ID, USER_ID);
+
+            assertThat(dto.getIsLiked()).isFalse();
+            assertThat(dto.getIsBookmarked()).isFalse();
+            assertThat(dto.getCanLike()).isFalse();
+            assertThat(dto.getCanBookmark()).isFalse();
+        }
+
+        @Test
+        @DisplayName("비공개 레시피는 DAILY_RECIPE_NOT_FOUND 예외가 발생한다")
+        void 비공개_레시피_예외() {
+            DailyRecipe recipe = buildRecipe(author, false);
+            given(dailyRecipeRepository.findById(RECIPE_ID)).willReturn(Optional.of(recipe));
+
+            assertThatThrownBy(() -> cookeepsService.getCookeepsRecipeDetail(RECIPE_ID, USER_ID))
+                    .isInstanceOf(AppException.class)
+                    .hasMessageContaining(ErrorCode.DAILY_RECIPE_NOT_FOUND.getMessage());
+        }
+
+        @Test
+        @DisplayName("존재하지 않는 레시피는 DAILY_RECIPE_NOT_FOUND 예외가 발생한다")
+        void 존재하지_않는_레시피_예외() {
+            given(dailyRecipeRepository.findById(RECIPE_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> cookeepsService.getCookeepsRecipeDetail(RECIPE_ID, USER_ID))
+                    .isInstanceOf(AppException.class)
+                    .hasMessageContaining(ErrorCode.DAILY_RECIPE_NOT_FOUND.getMessage());
         }
     }
 }

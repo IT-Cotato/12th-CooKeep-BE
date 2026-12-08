@@ -1,5 +1,6 @@
 package com.cookeep.cookeep.domain.dailyrecipe.application;
 
+import com.cookeep.cookeep.api.dto.response.CookieRewardDto;
 import com.cookeep.cookeep.api.dto.response.DailyRecipeCalendarResponseDto;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
@@ -26,6 +27,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +46,7 @@ public class DailyRecipeService {
     private final ObjectMapper objectMapper;
     private final S3Service s3Service;
 
-    public record DailyRecipeResult(DailyRecipe dailyRecipe, boolean weeklyGoalAchieved, boolean photoCookieAwarded) {}
+    public record DailyRecipeResult(DailyRecipe dailyRecipe, CookieRewardDto reward) {}
 
     // 채택된 AI 레시피 목록 조회
     @Transactional(readOnly = true)
@@ -61,7 +63,7 @@ public class DailyRecipeService {
 
     // 데일리 레시피 등록
     public DailyRecipeResult createDailyRecipe(Long userId, Long aiRecipeId, String title,
-                                               String description, String recipeImageUrl, Boolean isPublic) {
+                                               String description, String recipeImageUrl, String croppedImageUrl, Boolean isPublic) {
         User user = userReader.readById(userId);
 
         AiRecipe aiRecipe = aiRecipeRepository.findById(aiRecipeId)
@@ -85,6 +87,7 @@ public class DailyRecipeService {
                 .description(description)
                 .content(content)
                 .recipeImageUrl(recipeImageUrl)
+                .croppedImageUrl(croppedImageUrl)
                 .isPublic(isPublic != null ? isPublic : false)
                 .photoRewardCompleted(hasPhoto)
                 .user(user)
@@ -103,7 +106,19 @@ public class DailyRecipeService {
             goalAchieved = weeklyGoalService.handleGoalProgress(userId, GoalActionType.PHOTO_RECORD);
         }
 
-        return new DailyRecipeResult(dailyRecipe, goalAchieved, hasPhoto);
+        List<CookieLog.CookieLogType> rewardTypes = new ArrayList<>();
+        rewardTypes.add(CookieLog.CookieLogType.BASIC_LOAD_RECIPE);
+        if (hasPhoto) rewardTypes.add(CookieLog.CookieLogType.BASIC_FOOD_PHOTO_REG);
+        if (goalAchieved) rewardTypes.add(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
+        int totalPoints = rewardTypes.stream().mapToInt(CookieLog.CookieLogType::getDefaultAmount).sum();
+        CookieRewardDto reward = CookieRewardDto.builder()
+                .granted(true)
+                .points(totalPoints)
+                .types(rewardTypes)
+                .currentCookieCount(cookieService.getMyCookies(userId))
+                .build();
+
+        return new DailyRecipeResult(dailyRecipe, reward);
     }
 
     // 데일리 레시피 상세 조회
@@ -117,7 +132,7 @@ public class DailyRecipeService {
 
     // 데일리 레시피 수정 (제목, 한줄평, 사진)
     public DailyRecipeResult updateDailyRecipe(Long userId, Long dailyRecipeId, String title, String description,
-                                               String recipeImageUrl, Boolean deleteRecipeImage) {
+                                               String recipeImageUrl, String croppedImageUrl, Boolean deleteRecipeImage) {
         boolean isDeleteImage = Boolean.TRUE.equals(deleteRecipeImage);
 
         if ((title == null || title.isBlank())
@@ -137,9 +152,15 @@ public class DailyRecipeService {
                 .orElseThrow(() -> new AppException(ErrorCode.DAILY_RECIPE_NOT_FOUND));
 
         // 사진 삭제 요청: S3 삭제 후 DB null 업데이트
-        if (isDeleteImage && dailyRecipe.getRecipeImageUrl() != null) {
-            s3Service.delete(dailyRecipe.getRecipeImageUrl());
-            dailyRecipe.updateRecipeImageUrl(null);
+        if (isDeleteImage) {
+            if (dailyRecipe.getRecipeImageUrl() != null) {
+                s3Service.delete(dailyRecipe.getRecipeImageUrl());
+                dailyRecipe.updateRecipeImageUrl(null);
+            }
+            if (dailyRecipe.getCroppedImageUrl() != null) {
+                s3Service.delete(dailyRecipe.getCroppedImageUrl());
+                dailyRecipe.updateCroppedImageUrl(null);
+            }
         }
 
         if (title != null) {
@@ -157,6 +178,7 @@ public class DailyRecipeService {
                 throw new AppException(ErrorCode.DAILY_RECIPE_IMAGE_SAME_URL);
             }
             dailyRecipe.updateRecipeImageUrl(recipeImageUrl);
+            dailyRecipe.updateCroppedImageUrl(croppedImageUrl);
             if (!dailyRecipe.isPhotoRewardCompleted()) {
                 dailyRecipe.markPhotoRewardCompleted();
                 cookieService.updateCookie(userId, CookieLog.CookieLogType.BASIC_FOOD_PHOTO_REG);
@@ -165,7 +187,18 @@ public class DailyRecipeService {
             }
         }
 
-        return new DailyRecipeResult(dailyRecipe, goalAchieved, photoCookieAwarded);
+        List<CookieLog.CookieLogType> rewardTypes = new ArrayList<>();
+        if (photoCookieAwarded) rewardTypes.add(CookieLog.CookieLogType.BASIC_FOOD_PHOTO_REG);
+        if (goalAchieved) rewardTypes.add(CookieLog.CookieLogType.BONUS_WEEKLY_GOAL_ACHIEVE);
+        int totalPoints = rewardTypes.stream().mapToInt(CookieLog.CookieLogType::getDefaultAmount).sum();
+        CookieRewardDto reward = CookieRewardDto.builder()
+                .granted(!rewardTypes.isEmpty())
+                .points(totalPoints)
+                .types(rewardTypes)
+                .currentCookieCount(cookieService.getMyCookies(userId))
+                .build();
+
+        return new DailyRecipeResult(dailyRecipe, reward);
     }
 
     // 데일리 레시피 공개 범위 수정
