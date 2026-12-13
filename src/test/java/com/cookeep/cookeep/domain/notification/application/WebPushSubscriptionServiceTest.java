@@ -7,7 +7,9 @@ import com.cookeep.cookeep.api.dto.response.WebPushSubscriptionResponseDto;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
 import com.cookeep.cookeep.domain.ingredient.useringredient.dao.UserIngredientRepository;
+import com.cookeep.cookeep.domain.notification.dao.NotificationRepository;
 import com.cookeep.cookeep.domain.notification.dao.WebPushSubscriptionRepository;
+import com.cookeep.cookeep.domain.notification.entity.Notification;
 import com.cookeep.cookeep.domain.notification.entity.WebPushSubscription;
 import com.cookeep.cookeep.domain.user.application.UserReader;
 import com.cookeep.cookeep.domain.user.entity.User;
@@ -70,6 +72,9 @@ public class WebPushSubscriptionServiceTest {
 
     @Mock
     private PushService pushService;
+
+    @Mock
+    private NotificationRepository notificationRepository;
 
     private static final Long USER_ID = 1L;
     private static final String ENDPOINT = "https://fcm.googleapis.com/fcm/send/test-endpoint-12345";
@@ -288,28 +293,33 @@ public class WebPushSubscriptionServiceTest {
     class SendExpirationAlert {
 
         @Test
-        @DisplayName("마케팅 수신 미동의면 전송하지 않고 sent=false와 수신 미동의 메시지를 반환한다")
-        void 수신미동의_전송안함_sent_false() throws Exception {
-            given(user.getMarketingConsent()).willReturn(false);
+        @DisplayName("푸시 알림이 OFF면 푸시는 전송하지 않고 알림함에는 적재하며 sent=false를 반환한다")
+        void 푸시OFF_전송안함_알림함적재() throws Exception {
+            given(user.getMarketingPush()).willReturn(false);
+            given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
+                    .willReturn(true);
 
             WebPushSendResponseDto result = webPushNotificationService.sendExpirationAlert(USER_ID);
 
             assertThat(result.getSent()).isFalse();
-            assertThat(result.getMessage()).isEqualTo("알림 수신 동의가 되어있지 않습니다.");
-            verify(userIngredientRepository, never()).existsByUserIdAndExpirationDate(anyLong(), any());
+            assertThat(result.getMessage()).isEqualTo("푸시 알림이 꺼져 있습니다.");
+            verify(notificationRepository, times(1)).save(any(Notification.class));
             verify(webPushSubscriptionRepository, never()).findAllByUser_UserId(anyLong());
             verify(pushService, never()).send(any());
         }
 
         @Test
-        @DisplayName("marketingConsent가 null이면 미동의로 처리해 sent=false를 반환한다")
-        void marketingConsent_null_sent_false() throws Exception {
-            given(user.getMarketingConsent()).willReturn(null);
+        @DisplayName("marketingPush가 null이면 OFF로 처리해 푸시는 전송하지 않고 알림함에는 적재한다")
+        void marketingPush_null_전송안함_알림함적재() throws Exception {
+            given(user.getMarketingPush()).willReturn(null);
+            given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
+                    .willReturn(true);
 
             WebPushSendResponseDto result = webPushNotificationService.sendExpirationAlert(USER_ID);
 
             assertThat(result.getSent()).isFalse();
-            assertThat(result.getMessage()).isEqualTo("알림 수신 동의가 되어있지 않습니다.");
+            assertThat(result.getMessage()).isEqualTo("푸시 알림이 꺼져 있습니다.");
+            verify(notificationRepository, times(1)).save(any(Notification.class));
             verify(pushService, never()).send(any());
         }
 
@@ -317,7 +327,7 @@ public class WebPushSubscriptionServiceTest {
         @DisplayName("당일 만료 재료가 없으면 전송하지 않고 sent=false와 재료 없음 메시지를 반환한다")
         void 만료재료없음_전송안함_sent_false() throws Exception {
             // given
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(false);
 
@@ -334,7 +344,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("구독 정보가 없으면 sent=false와 구독없음 메시지를 반환한다")
         void 구독정보없음_sent_false() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
             given(webPushSubscriptionRepository.findAllByUser_UserId(USER_ID))
@@ -369,7 +379,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("201 응답이면 sent=true와 성공 메시지를 반환한다")
         void 응답201_sent_true() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
             given(webPushSubscriptionRepository.findAllByUser_UserId(USER_ID))
@@ -388,7 +398,7 @@ public class WebPushSubscriptionServiceTest {
         void 모든구독_410응답_sent_false_만료메시지() throws Exception {
 
             // 410 → 구독 삭제 → successCount=0 → sent=false 반환
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -410,7 +420,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("모든 구독이 404 응답이면 구독 삭제 후 sent=false와 만료 메시지를 반환한다")
         void 모든구독_404응답_sent_false_만료메시지() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -430,7 +440,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("구독 2개 중 1개가 410이면 해당 구독만 삭제하고 나머지 성공 → sent=true를 반환한다")
         void 구독2개_1개410_1개201_sent_true() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -457,7 +467,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("구독 2개가 모두 410이면 모두 삭제하고 sent=false를 반환한다")
         void 구독2개_모두410_sent_false() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -481,7 +491,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("모든 구독에서 예외가 발생하면 sent=false와 만료 메시지를 반환한다")
         void 모든구독_예외발생_sent_false() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -502,7 +512,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("구독 2개 중 1개 예외, 1개 성공이면 예외 구독은 삭제하지 않고 sent=true를 반환한다")
         void 구독2개_1개예외_1개성공_sent_true() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -532,7 +542,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("전송 payload에는 title, body, url, type 정보가 포함된다")
         void payload_내용검증() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 
@@ -559,7 +569,7 @@ public class WebPushSubscriptionServiceTest {
         @Test
         @DisplayName("EXPIRATION 타입의 title은 '유통기한임박'이다")
         void EXPIRATION_title_검증() throws Exception {
-            given(user.getMarketingConsent()).willReturn(true);
+            given(user.getMarketingPush()).willReturn(true);
             given(userIngredientRepository.existsByUserIdAndExpirationDate(eq(USER_ID), any()))
                     .willReturn(true);
 

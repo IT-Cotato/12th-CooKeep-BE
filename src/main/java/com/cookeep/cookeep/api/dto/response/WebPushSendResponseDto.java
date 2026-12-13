@@ -25,8 +25,9 @@ public class WebPushSendResponseDto {
     }
 
 
-    public static WebPushSendResponseDto notConsented() {
-        return new WebPushSendResponseDto(false, "알림 수신 동의가 되어있지 않습니다.");
+    // 푸시 알림 OFF (알림함에는 적재됨)
+    public static WebPushSendResponseDto pushDisabled() {
+        return new WebPushSendResponseDto(false, "푸시 알림이 꺼져 있습니다.");
     }
 
     public static WebPushSendResponseDto noExpiringIngredients() {

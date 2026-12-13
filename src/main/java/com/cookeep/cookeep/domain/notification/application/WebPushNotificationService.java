@@ -30,24 +30,51 @@ public class WebPushNotificationService {
     private final PushService pushService;
     private final NotificationRepository notificationRepository;
 
+    // 유통기한 당일(D-0) 알림
+    // 알림함은 마케팅 수신동의·푸시 설정·구독 상태와 무관하게 항상 적재하고,
+    // 푸시는 푸시 토글(marketingPush)이 켜져 있을 때만 전송한다.
     public WebPushSendResponseDto sendExpirationAlert(Long userId) {
 
         User user = userReader.readById(userId);
 
-        // 1. 마케팅 수신 동의 확인
-        if (!Boolean.TRUE.equals(user.getMarketingConsent())) {
-            log.debug("웹 푸시 알림 미전송 - 수신 미동의. userId={}", userId);
-            return WebPushSendResponseDto.notConsented();
-        }
-
-        // 2. D-0 재료 존재 여부 확인
+        // 1. D-0 재료 존재 여부 확인 (알림 발생 조건)
         LocalDate today = LocalDate.now();
         boolean hasExpiringToday =
                 userIngredientRepository.existsByUserIdAndExpirationDate(userId, today);
 
         if (!hasExpiringToday) {
-            log.debug("웹 푸시 알림 미전송 - 만료 임박 재료 없음. userId={}", userId);
+            log.debug("유통기한 알림 미생성 - 만료 임박 재료 없음. userId={}", userId);
             return WebPushSendResponseDto.noExpiringIngredients();
+        }
+
+        // 2. 알림함 적재 + 푸시 전송
+        return saveAndPush(user, NotificationType.EXPIRATION);
+    }
+
+    // 식물 상태(WILTING/FROZEN) 알림
+    // 알림함은 항상 적재하고, 푸시는 푸시 토글(marketingPush)이 켜져 있을 때만 전송한다.
+    public WebPushSendResponseDto sendPlantStatusAlert(Long userId, NotificationType type) {
+
+        User user = userReader.readById(userId);
+
+        return saveAndPush(user, type);
+    }
+
+    // --- 내부 메서드 ---
+
+    // 1) 알림함 적재 → 2) 푸시 토글 확인 → 3) 구독 조회 → 4) 푸시 전송
+    // 2~4 단계에서 중단되더라도 알림함 이력은 이미 저장된 상태로 유지된다.
+    private WebPushSendResponseDto saveAndPush(User user, NotificationType type) {
+
+        Long userId = user.getUserId();
+
+        // 1. 알림함 적재 (항상)
+        saveNotificationHistory(user, type);
+
+        // 2. 푸시 토글 확인 (null은 OFF로 처리)
+        if (!Boolean.TRUE.equals(user.getMarketingPush())) {
+            log.debug("푸시 미전송 - 푸시 알림 OFF (알림함 적재 완료). userId={}, type={}", userId, type);
+            return WebPushSendResponseDto.pushDisabled();
         }
 
         // 3. 구독 정보 조회
@@ -55,68 +82,24 @@ public class WebPushNotificationService {
                 webPushSubscriptionRepository.findAllByUser_UserId(userId);
 
         if (subscriptions.isEmpty()) {
-            log.debug("웹 푸시 알림 미전송 - 구독 정보 없음. userId={}", userId);
+            log.debug("푸시 미전송 - 구독 정보 없음 (알림함 적재 완료). userId={}, type={}", userId, type);
             return WebPushSendResponseDto.noSubscription();
         }
 
-        // 4. 알림 페이로드 생성
-        String payload = buildPayload(NotificationType.EXPIRATION);
-
-        // 5. 구독별 전송 — 실제로 브라우저에 전달된 횟수를 반환
-        int successCount = sendToSubscriptions(subscriptions, payload);
-
-        log.info("웹 푸시 알림 전송 완료. userId={}, total={}, success={}",
-                userId, subscriptions.size(), successCount);
-
-        // 6. 성공 횟수가 0이면 모든 구독이 만료됐거나 전송에 실패한 것
-        if (successCount == 0) {
-            return WebPushSendResponseDto.allSubscriptionsExpired();
-        }
-
-        // 7. 실제로 최소 1개 이상의 브라우저에 전달된 경우에만 알림함 이력 저장
-        saveNotificationHistory(user, NotificationType.EXPIRATION);
-
-        return WebPushSendResponseDto.sent(NotificationType.EXPIRATION);
-
-    }
-
-    public WebPushSendResponseDto sendPlantStatusAlert(Long userId, NotificationType type) {
-
-        User user = userReader.readById(userId);
-
-        // 1. 마케팅 수신 동의 확인 (쿼리에서 이미 필터링되나 방어적 검증)
-        if (!Boolean.TRUE.equals(user.getMarketingConsent())) {
-            log.debug("식물 상태 푸시 알림 미전송 - 수신 미동의. userId={}", userId);
-            return WebPushSendResponseDto.notConsented();
-        }
-
-        // 2. 구독 정보 조회
-        List<WebPushSubscription> subscriptions =
-                webPushSubscriptionRepository.findAllByUser_UserId(userId);
-
-        if (subscriptions.isEmpty()) {
-            log.debug("식물 상태 푸시 알림 미전송 - 구독 정보 없음. userId={}, type={}", userId, type);
-            return WebPushSendResponseDto.noSubscription();
-        }
-
-        // 3. 페이로드 생성 및 전송
+        // 4. 페이로드 생성 및 구독별 전송 — 실제로 브라우저에 전달된 횟수를 반환
         String payload = buildPayload(type);
         int successCount = sendToSubscriptions(subscriptions, payload);
 
-        log.info("식물 상태 푸시 알림 전송 완료. userId={}, type={}, total={}, success={}",
+        log.info("웹 푸시 알림 전송 완료. userId={}, type={}, total={}, success={}",
                 userId, type, subscriptions.size(), successCount);
 
+        // 성공 횟수가 0이면 모든 구독이 만료됐거나 전송에 실패한 것 (알림함은 이미 적재됨)
         if (successCount == 0) {
             return WebPushSendResponseDto.allSubscriptionsExpired();
         }
 
-        // 실제로 최소 1개 이상의 브라우저에 전달된 경우에만 알림함 이력 저장
-        saveNotificationHistory(user, type);
-
         return WebPushSendResponseDto.sent(type);
     }
-
-    // --- 내부 메서드 ---
 
     // 알림 내용 생성
     private String buildPayload(NotificationType type) {
@@ -173,8 +156,8 @@ public class WebPushNotificationService {
 
     }
 
-    // 알림함에 노출할 발송 이력 저장
-    // 구독(기기)이 여러 개여도 유저 기준 알림함에는 한 건만 남김
+    // 알림함에 노출할 알림 이력 저장
+    // 구독(기기) 수·푸시 전송 결과와 무관하게 유저 기준 알림함에는 한 건만 남김
     private void saveNotificationHistory(User user, NotificationType type) {
         Notification notification = Notification.builder()
                 .user(user)
