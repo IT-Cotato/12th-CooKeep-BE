@@ -109,14 +109,14 @@ public interface UserIngredientRepository extends JpaRepository<UserIngredient, 
             @Param("batchId") String batchId
     );
 
+    // 유통기한 당일(D-0) 식재료를 보유한 유저 ID 조회 (유통기한 알림용)
+    // 알림함은 마케팅 수신동의·푸시 설정과 무관하게 항상 적재되어야 하므로 동의 여부로 거르지 않음
     @Query("""
         SELECT DISTINCT ui.user.userId
         FROM UserIngredient ui
-        JOIN ui.user u
         WHERE ui.expirationDate = :today
-          AND u.marketingConsent = true
     """)
-    List<Long> findUserIdsWithExpiringTodayAndMarketingConsent(
+    List<Long> findUserIdsWithExpiringToday(
             @Param("today") LocalDate today
     );
 

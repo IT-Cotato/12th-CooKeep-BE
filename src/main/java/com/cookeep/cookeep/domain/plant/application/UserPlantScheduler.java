@@ -57,7 +57,7 @@ public class UserPlantScheduler {
 
         // 1. WILTING 유저 알림
         List<Long> wiltingUserIds = userRepository
-                .findUserIdsByPlantStatusAndMarketingConsent(PlantStatus.WILTING);
+                .findUserIdsByPlantStatusWithActivePlant(PlantStatus.WILTING);
         log.info("시듦 알림 대상 유저 수: {}", wiltingUserIds.size());
 
         for (Long userId : wiltingUserIds) {
@@ -70,7 +70,7 @@ public class UserPlantScheduler {
 
         // 2. FROZEN 유저 알림
         List<Long> frozenUserIds = userRepository
-                .findUserIdsByPlantStatusAndMarketingConsent(PlantStatus.FROZEN);
+                .findUserIdsByPlantStatusWithActivePlant(PlantStatus.FROZEN);
         log.info("성장 정지 알림 대상 유저 수: {}", frozenUserIds.size());
 
         for (Long userId : frozenUserIds) {

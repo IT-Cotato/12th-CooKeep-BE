@@ -31,16 +31,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT u FROM User u WHERE u.marketingPush = true")
     List<User> findAllByMarketingPushTrue();
 
-    // 특정 plantStatus이고 marketingConsent 동의한 + 키우는 식물 보유 유저 ID 조회 (식물 상태 푸시 알림용)
+    // 특정 plantStatus이고 키우는 식물(미수확)을 보유한 유저 ID 조회 (식물 상태 알림용)
+    // 알림함은 마케팅 수신동의·푸시 설정과 무관하게 항상 적재되어야 하므로 동의 여부로 거르지 않음
     @Query("""
         SELECT DISTINCT u.userId
         FROM User u
         JOIN UserPlant up ON up.user.userId = u.userId
         WHERE u.plantStatus = :plantStatus
-          AND u.marketingConsent = true
           AND up.isHarvested = false
     """)
-    List<Long> findUserIdsByPlantStatusAndMarketingConsent(
+    List<Long> findUserIdsByPlantStatusWithActivePlant(
             @Param("plantStatus") PlantStatus plantStatus);
 
     boolean existsByEmail(String email);
