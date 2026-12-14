@@ -36,6 +36,7 @@ public class PushNotificationController {
                     
                     - 당일 만료 식재료가 있으면 eligible: true 반환. 프론트가 호출하여 푸시 알림 전송
                     - 당일 만료 식재료가 없으면 eligible: false만 반환
+                    - 마케팅 수신 동의·푸시 알림 설정 여부와 관계없이 판단
                     
                     프론트엔드는 앱 진입 시 이 API를 호출하여 팝업 표시 여부를 결정합니다.
                     """
