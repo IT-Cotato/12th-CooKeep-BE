@@ -42,7 +42,7 @@ public class OnboardingController {
 		return ResponseEntity.ok(DataResponse.ok());
 	}
 
-	@Operation(summary = "온보딩 내 알림 설정 업데이트", description = "온보딩 과정에서 회원이 마케팅 푸쉬 알람 수신에 동의할 경우 설정을 변경합니다")
+	@Operation(summary = "온보딩 내 알림 설정 업데이트", description = "온보딩 과정에서 회원이 알림 켜기를 선택할 경우 PUSH 수신 동의(marketingPush)를 true로 변경합니다. 마케팅 정보 수신 동의와는 별개입니다.")
 	@PatchMapping("/onboarding/push")
 	@ApiResponses(value = {
 		@ApiResponse(responseCode = "200", description = "알림 설정 업데이트 성공"),

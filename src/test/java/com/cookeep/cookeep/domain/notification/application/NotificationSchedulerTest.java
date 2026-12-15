@@ -37,7 +37,7 @@ public class NotificationSchedulerTest {
         @DisplayName("대상 유저가 없으면 sendExpirationAlert를 호출하지 않는다")
         void 대상유저없음_전송안함() {
             given(userIngredientRepository
-                    .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now()))
+                    .findUserIdsWithExpiringToday(LocalDate.now()))
                     .willReturn(List.of());
 
             scheduler.sendDailyExpirationPush();
@@ -49,7 +49,7 @@ public class NotificationSchedulerTest {
         @DisplayName("대상 유저가 3명이면 sendExpirationAlert를 3회 호출한다")
         void 대상유저3명_3회호출() {
             given(userIngredientRepository
-                    .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now()))
+                    .findUserIdsWithExpiringToday(LocalDate.now()))
                     .willReturn(List.of(1L, 2L, 3L));
 
             scheduler.sendDailyExpirationPush();
@@ -63,7 +63,7 @@ public class NotificationSchedulerTest {
         @DisplayName("특정 유저 전송 중 예외가 발생해도 나머지 유저는 계속 전송한다")
         void 특정유저_예외발생_나머지_계속전송() {
             given(userIngredientRepository
-                    .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now()))
+                    .findUserIdsWithExpiringToday(LocalDate.now()))
                     .willReturn(List.of(1L, 2L, 3L));
 
             // 2번 유저에서만 예외 발생
@@ -82,7 +82,7 @@ public class NotificationSchedulerTest {
         @DisplayName("모든 유저 전송 중 예외가 발생해도 스케줄러가 중단되지 않는다")
         void 모든유저_예외발생_스케줄러_중단안됨() {
             given(userIngredientRepository
-                    .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now()))
+                    .findUserIdsWithExpiringToday(LocalDate.now()))
                     .willReturn(List.of(1L, 2L));
 
             doThrow(new RuntimeException("전송 실패"))
@@ -100,7 +100,7 @@ public class NotificationSchedulerTest {
         @DisplayName("DB 조회 자체에서 예외가 발생하면 sendExpirationAlert는 호출되지 않는다")
         void DB조회_예외발생_전송안함() {
             given(userIngredientRepository
-                    .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now()))
+                    .findUserIdsWithExpiringToday(LocalDate.now()))
                     .willThrow(new RuntimeException("DB 오류"));
 
             // DB 예외는 throw

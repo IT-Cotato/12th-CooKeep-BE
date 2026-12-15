@@ -54,6 +54,7 @@ public class UserInfoService {
         String email = user.getEmail();
         Provider provider = userAuthRepository.findProviderByUserId(userId);
         Boolean marketingPush = user.getMarketingPush();
+        Boolean marketingConsent = user.getMarketingConsent();
 
         // 로컬 유저일 경우에만 존재, 소셜은 전화번호 없음
         String phoneNumber = (provider == Provider.LOCAL)
@@ -65,7 +66,7 @@ public class UserInfoService {
 
         return new UserProfileResponseDTO(
             nickname, phoneNumber, email,
-            provider, marketingPush, profileImageUrl
+            provider, marketingPush, marketingConsent, profileImageUrl
         );
     }
 
@@ -236,6 +237,16 @@ public class UserInfoService {
         Boolean newMarketingPush = updateMarketingPushDTO.marketingPush();
 
         user.updateMarketingPush(newMarketingPush);
+    }
+
+    // 마케팅 정보 수신 동의 변경
+    // 마케팅성(광고성) 알림 발송 시에만 참조하는 값으로, 정보성 푸시·알림함·팝업에는 영향을 주지 않음
+    // 멱등성을 보장하기 위해 최종 상태를 명시적으로 받아 그대로 반영
+    @Transactional
+    public void updateMarketingConsent(Long userId, UpdateMarketingConsentDto updateMarketingConsentDto) {
+        User user = userReader.readById(userId);
+
+        user.updateMarketingConsent(updateMarketingConsentDto.getMarketingConsent());
     }
 
     // 유저의 비선호식재료 목록 조회

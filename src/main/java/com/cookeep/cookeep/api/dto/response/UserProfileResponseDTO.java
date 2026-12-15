@@ -8,6 +8,7 @@ public record UserProfileResponseDTO(
 	String email,
 	Provider authProvider,
 	Boolean marketingPush,
+	Boolean marketingConsent,
 	String profileImageUrl
 ) {
 }

@@ -2,7 +2,6 @@ package com.cookeep.cookeep.api.controller;
 
 import com.cookeep.cookeep.api.dto.request.*;
 import com.cookeep.cookeep.api.dto.response.DislikeIngredientResponseDto;
-import com.cookeep.cookeep.api.dto.response.ProfileImageListResponseDto;
 import com.cookeep.cookeep.api.dto.response.ReauthenticationResponseDTO;
 import com.cookeep.cookeep.api.dto.response.UserProfileResponseDTO;
 import com.cookeep.cookeep.common.dto.DataResponse;
@@ -146,8 +145,11 @@ public class UserInfoController {
             .body(DataResponse.ok());
     }
 
-    // 알림설정 변경
-    @Operation(summary = "알림설정 변경 API")
+    // 알림설정(PUSH 수신 동의) 변경
+    @Operation(
+        summary = "알림설정(PUSH 수신 동의) 변경 API",
+        description = "정보성 푸시 알림 수신 여부를 변경합니다. OFF여도 알림함에는 알림이 적재됩니다."
+    )
     @ApiResponses(value = {
         @ApiResponse(responseCode = "200", description = "요청 성공"),
         @ApiResponse(responseCode = "400", description = "요청 파라미터 오류(@Valid 검증 실패 등)"),
@@ -161,6 +163,26 @@ public class UserInfoController {
     ) {
         Long userId = principal.userId();
         userInfoService.updateMarketingPush(userId, updateMarketingPushDTO);
+        return ResponseEntity.ok(DataResponse.ok());
+    }
+
+    // 마케팅 정보 수신 동의 변경
+    @Operation(
+        summary = "마케팅 정보 수신 동의 변경 API",
+        description = "마케팅성(광고성) 알림 수신 동의 여부를 변경합니다. 정보성 푸시 알림·알림함·팝업에는 영향을 주지 않습니다."
+    )
+    @ApiResponses(value = {
+        @ApiResponse(responseCode = "200", description = "요청 성공"),
+        @ApiResponse(responseCode = "400", description = "요청 파라미터 오류(@Valid 검증 실패 등)"),
+        @ApiResponse(responseCode = "401", description = "회원 인증 실패, AccessToken이 없거나 유효하지 않음")
+    })
+    @PatchMapping("/marketing-consent")
+    public ResponseEntity<DataResponse<Void>> updateMarketingConsent(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @Valid @RequestBody UpdateMarketingConsentDto updateMarketingConsentDto
+    ) {
+        Long userId = principal.userId();
+        userInfoService.updateMarketingConsent(userId, updateMarketingConsentDto);
         return ResponseEntity.ok(DataResponse.ok());
     }
 

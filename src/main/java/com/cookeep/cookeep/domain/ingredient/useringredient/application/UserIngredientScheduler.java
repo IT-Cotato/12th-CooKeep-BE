@@ -69,7 +69,7 @@ public class UserIngredientScheduler {
         log.info("=== Starting daily expiration push notification ===");
 
         List<Long> targetUserIds = userIngredientRepository
-                .findUserIdsWithExpiringTodayAndMarketingConsent(LocalDate.now());
+                .findUserIdsWithExpiringToday(LocalDate.now());
 
         log.info("푸시 알림 대상 유저 수: {}", targetUserIds.size());
 
