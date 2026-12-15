@@ -179,6 +179,11 @@ public class User extends BaseEntity {
 		this.marketingPush = marketingPush;
 	}
 
+	// 설정 화면의 마케팅 정보 수신 동의 토글
+	public void updateMarketingConsent(Boolean marketingConsent) {
+		this.marketingConsent = marketingConsent;
+	}
+
 	public void updatePasswordCnt(Integer passwordCnt) {
 		this.passwordCnt = passwordCnt;
 	}

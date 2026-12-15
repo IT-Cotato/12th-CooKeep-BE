@@ -17,6 +17,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.cookeep.cookeep.api.dto.request.SendCodeRequestDTO;
+import com.cookeep.cookeep.api.dto.request.UpdateMarketingConsentDto;
+import com.cookeep.cookeep.api.dto.response.UserProfileResponseDTO;
 import com.cookeep.cookeep.api.dto.request.VerifyCodeRequestDTO;
 import com.cookeep.cookeep.common.exception.AppException;
 import com.cookeep.cookeep.common.exception.ErrorCode;
@@ -44,6 +46,9 @@ class UserInfoServiceTest {
 
 	@Mock
 	private PasswordEncoder passwordEncoder;
+
+	@Mock
+	private ProfileImageService profileImageService;
 
 	@InjectMocks
 	private UserInfoService userInfoService;
@@ -165,6 +170,81 @@ class UserInfoServiceTest {
 			.isEqualTo(ErrorCode.VERIFICATION_CODE_EXPIRED);
 
 		assertThat(user.getEmail()).isEqualTo("current@example.com");
+	}
+
+	@Test
+	@DisplayName("updateMarketingConsent는 마케팅 정보 수신 동의를 요청 값으로 변경한다")
+	void updateMarketingConsent_true_변경() {
+		User user = User.builder().userId(1L).marketingConsent(false).build();
+		given(userReader.readById(1L)).willReturn(user);
+
+		userInfoService.updateMarketingConsent(1L, new UpdateMarketingConsentDto(true));
+
+		assertThat(user.getMarketingConsent()).isTrue();
+	}
+
+	@Test
+	@DisplayName("updateMarketingConsent는 동의를 철회(false)할 수 있다")
+	void updateMarketingConsent_false_변경() {
+		User user = User.builder().userId(1L).marketingConsent(true).build();
+		given(userReader.readById(1L)).willReturn(user);
+
+		userInfoService.updateMarketingConsent(1L, new UpdateMarketingConsentDto(false));
+
+		assertThat(user.getMarketingConsent()).isFalse();
+	}
+
+	@Test
+	@DisplayName("updateMarketingConsent는 기존 값과 같은 값으로 요청해도 에러 없이 그대로 반영한다")
+	void updateMarketingConsent_같은값_멱등() {
+		User user = User.builder().userId(1L).marketingConsent(true).build();
+		given(userReader.readById(1L)).willReturn(user);
+
+		userInfoService.updateMarketingConsent(1L, new UpdateMarketingConsentDto(true));
+
+		assertThat(user.getMarketingConsent()).isTrue();
+	}
+
+	@Test
+	@DisplayName("updateMarketingConsent는 푸시 알림 설정(marketingPush)을 변경하지 않는다")
+	void updateMarketingConsent_푸시설정_영향없음() {
+		User user = User.builder().userId(1L).marketingConsent(false).marketingPush(true).build();
+		given(userReader.readById(1L)).willReturn(user);
+
+		userInfoService.updateMarketingConsent(1L, new UpdateMarketingConsentDto(true));
+
+		assertThat(user.getMarketingPush()).isTrue();
+	}
+
+	@Test
+	@DisplayName("updateMarketingConsent는 존재하지 않는 유저면 USER_NOT_FOUND 예외가 발생한다")
+	void updateMarketingConsent_유저없음_예외() {
+		given(userReader.readById(1L)).willThrow(new AppException(ErrorCode.USER_NOT_FOUND));
+
+		assertThatThrownBy(() -> userInfoService.updateMarketingConsent(1L, new UpdateMarketingConsentDto(true)))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(ErrorCode.USER_NOT_FOUND);
+	}
+
+	@Test
+	@DisplayName("getMyProfile은 푸시 알림 설정과 마케팅 정보 수신 동의를 각각 반환한다")
+	void getMyProfile_푸시_마수동_각각반환() {
+		User user = User.builder()
+			.userId(1L)
+			.email("user@example.com")
+			.nickname("nickname")
+			.marketingPush(true)
+			.marketingConsent(false)
+			.build();
+		given(userReader.readById(1L)).willReturn(user);
+		given(userAuthRepository.findProviderByUserId(1L)).willReturn(Provider.KAKAO);
+		given(profileImageService.resolveUrl(1)).willReturn("https://example.com/1.png");
+
+		UserProfileResponseDTO result = userInfoService.getMyProfile(1L);
+
+		assertThat(result.marketingPush()).isTrue();
+		assertThat(result.marketingConsent()).isFalse();
 	}
 
 	private User user(String email) {
