@@ -72,10 +72,11 @@ public class PushNotificationController {
 //                    유통기한이 당일(D-0)인 식재료가 있는 경우 웹 푸시 알림을 전송합니다.
 //
 //                    **전송 조건 (모두 충족 시 전송)**
-//                    1. 마케팅 수신 동의(marketingConsent) = true
-//                    2. 냉장고 속 leftDays = 0 인 식재료 존재
+//                    1. 냉장고 속 leftDays = 0 인 식재료 존재
+//                    2. PUSH 수신 동의(marketingPush) = true
 //                    3. 서버에 구독 정보(WebPushSubscription) 존재
 //
+//                    - 1번 조건을 충족하면 2·3번 결과와 관계없이 알림함에는 적재
 //                    - 조건 미충족 시 sent = false 반환 (에러 아님)
 //                    - 만료된 구독(410/404 응답)은 자동 삭제
 //                    - 알림 타입: EXPIRATION (유통기한 임박)
@@ -107,7 +108,7 @@ public class PushNotificationController {
 
     // ===== 아래는 FCM 실제 연동 테스트용 엔드포인트입니다. =====
 
-    @Operation(summary = "[테스트] 식물 시듦 알림 전송", description = "로그인한 유저에게 PLANT_WILTING 웹 푸시를 즉시 전송합니다. (FCM 연동 테스트용)")
+    @Operation(summary = "[테스트] 식물 시듦 알림 전송", description = "로그인한 유저에게 PLANT_WILTING 웹 푸시를 즉시 전송합니다. 호출 시 알림함에 실제로 1건 적재되며, 푸시는 PUSH 수신 동의(marketingPush)가 ON일 때만 전송됩니다. (FCM 연동 테스트용)")
     @PostMapping("/web/push/test/plant-wilting")
     public ResponseEntity<DataResponse<WebPushSendResponseDto>> testPlantWiltingPush(
             @AuthenticationPrincipal(expression = "userId") Long userId
@@ -117,7 +118,7 @@ public class PushNotificationController {
         return ResponseEntity.ok(DataResponse.from(response));
     }
 
-    @Operation(summary = "[테스트] 식물 성장정지 알림 전송", description = "로그인한 유저에게 PLANT_GROWTH_STOP 웹 푸시를 즉시 전송합니다. (FCM 연동 테스트용)")
+    @Operation(summary = "[테스트] 식물 성장정지 알림 전송", description = "로그인한 유저에게 PLANT_GROWTH_STOP 웹 푸시를 즉시 전송합니다. 호출 시 알림함에 실제로 1건 적재되며, 푸시는 PUSH 수신 동의(marketingPush)가 ON일 때만 전송됩니다. (FCM 연동 테스트용)")
     @PostMapping("/web/push/test/plant-frozen")
     public ResponseEntity<DataResponse<WebPushSendResponseDto>> testPlantFrozenPush(
             @AuthenticationPrincipal(expression = "userId") Long userId
@@ -127,7 +128,7 @@ public class PushNotificationController {
         return ResponseEntity.ok(DataResponse.from(response));
     }
 
-    @Operation(summary = "[테스트] 유통기한 임박 알림 전송", description = "로그인한 유저에게 EXPIRATION 웹 푸시를 즉시 전송합니다. (FCM 연동 테스트용)")
+    @Operation(summary = "[테스트] 유통기한 임박 알림 전송", description = "로그인한 유저에게 EXPIRATION 웹 푸시를 즉시 전송합니다. 호출 시 알림함에 실제로 1건 적재되며, 푸시는 PUSH 수신 동의(marketingPush)가 ON일 때만 전송됩니다. (FCM 연동 테스트용)")
     @PostMapping("/web/push/test/expiration")
     public ResponseEntity<DataResponse<WebPushSendResponseDto>> testExpirationPush(
             @AuthenticationPrincipal(expression = "userId") Long userId

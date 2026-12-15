@@ -49,9 +49,11 @@ public class User extends BaseEntity {
 	private String password;
 
 	/**
-	 소셜 로그인 회원의 경우 회원가입 및 로그인 완료 후에 약관 동의 페이지로 넘어가므로
-	 marketingConsent와 marketingPush 모두 nullable로 둠
-	 null: 아직 선택하지 않음 (소셜 로그인 직후)
+	 마케팅 정보 수신 동의 (마수동)
+	 - 추후 마케팅성(광고성) 알림을 발송할 때만 참조하는 값
+	 - 정보성 푸시 알림·알림함·유통기한 팝업에는 영향을 주지 않음
+	 - 소셜 로그인 회원은 회원가입 및 로그인 완료 후에 약관 동의 페이지로 넘어가므로 nullable로 둠
+	 null: 아직 선택하지 않음 (소셜 로그인 직후, 약관 동의 전)
 	 true: 동의, false: 미동의
 	 */
 	private Boolean marketingConsent;
@@ -61,8 +63,13 @@ public class User extends BaseEntity {
 		this.marketingConsent = marketingConsent;
 	}
 
-	// 온보딩 과정에서 알림 켜기를 선택한 경우로 true로 업데이트되므로 알림 켜기에 동의하지 않은 회원은 marketingPush 값이 null로 남게 됨
-	// 따라서 디폴트값 false로 설정, 알림 켜기 선택시에 true로 변경하도록 함
+	/**
+	 PUSH 수신 동의 (설정 화면의 푸시 알림 토글)
+	 - 정보성 푸시 알림(유통기한 임박, 식물 상태)의 발송 여부를 결정하는 값
+	 - false여도 알림함에는 알림이 적재됨
+	 - 마케팅 정보 수신 동의(marketingConsent)와는 별개의 값
+	 기본값 false, 온보딩에서 알림 켜기를 선택하거나 설정 화면에서 ON으로 변경하면 true
+	 */
 	@Builder.Default
 	private Boolean marketingPush = false;
 
