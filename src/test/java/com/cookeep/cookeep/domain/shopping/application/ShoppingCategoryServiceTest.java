@@ -46,7 +46,7 @@ class ShoppingCategoryServiceTest {
 
     // stub하지 않으면 Optional.empty() → 교체 없음
     @Mock
-    private WeeklyFeaturedIngredientService weeklyFeaturedIngredientService;
+    private WeeklyFeaturedIngredientProvider weeklyFeaturedIngredientProvider;
 
     @Test
     @DisplayName("카테고리는 데이터 순서와 상관없이 채소 → 육류 → 유제품/계란 → 즉석/간편식 순서로 내려간다")
@@ -172,7 +172,7 @@ class ShoppingCategoryServiceTest {
         ShoppingKeyword reserve = reserve(9L, Category.MEAT, "항정살");
         given(shoppingKeywordRepository.findTabsByCategoryIn(ShoppingPolicy.CATEGORIES))
                 .willReturn(List.of(porkBelly, porkNeck));
-        given(weeklyFeaturedIngredientService.getOrPickThisWeek()).willReturn(Optional.of(weekly(porkBelly)));
+        given(weeklyFeaturedIngredientProvider.getOrPickThisWeek()).willReturn(Optional.of(weekly(porkBelly)));
         given(shoppingKeywordRepository.findReservesByCategory(Category.MEAT)).willReturn(List.of(reserve));
         given(shoppingProductRepository.findAllByKeywordIdIn(List.of(1L, 2L, 9L))).willReturn(List.of(
                 product(10L, porkBelly, ProductSource.MANUAL, 1),
@@ -194,7 +194,7 @@ class ShoppingCategoryServiceTest {
         ShoppingKeyword porkBelly = tab(1L, Category.MEAT, 1, "삼겹살");
         ShoppingKeyword reserve = reserve(9L, Category.MEAT, "항정살");
         given(shoppingKeywordRepository.findTabsByCategoryIn(ShoppingPolicy.CATEGORIES)).willReturn(List.of(porkBelly));
-        given(weeklyFeaturedIngredientService.getOrPickThisWeek()).willReturn(Optional.of(weekly(porkBelly)));
+        given(weeklyFeaturedIngredientProvider.getOrPickThisWeek()).willReturn(Optional.of(weekly(porkBelly)));
         given(shoppingKeywordRepository.findReservesByCategory(Category.MEAT)).willReturn(List.of(reserve));
         given(shoppingProductRepository.findAllByKeywordIdIn(List.of(1L, 9L))).willReturn(List.of(
                 product(10L, porkBelly, ProductSource.MANUAL, 1)
@@ -212,7 +212,7 @@ class ShoppingCategoryServiceTest {
     void keepsTabWhenNoReserve() {
         ShoppingKeyword rice = tab(1L, Category.READY_MEAL, 1, "즉석밥");
         given(shoppingKeywordRepository.findTabsByCategoryIn(ShoppingPolicy.CATEGORIES)).willReturn(List.of(rice));
-        given(weeklyFeaturedIngredientService.getOrPickThisWeek()).willReturn(Optional.of(weekly(rice)));
+        given(weeklyFeaturedIngredientProvider.getOrPickThisWeek()).willReturn(Optional.of(weekly(rice)));
         given(shoppingKeywordRepository.findReservesByCategory(Category.READY_MEAL)).willReturn(List.of());
         given(shoppingProductRepository.findAllByKeywordIdIn(List.of(1L))).willReturn(List.of());
 
@@ -227,7 +227,7 @@ class ShoppingCategoryServiceTest {
     void keepsTabsWhenWeeklyLookupFails() {
         ShoppingKeyword porkBelly = tab(1L, Category.MEAT, 1, "삼겹살");
         given(shoppingKeywordRepository.findTabsByCategoryIn(ShoppingPolicy.CATEGORIES)).willReturn(List.of(porkBelly));
-        given(weeklyFeaturedIngredientService.getOrPickThisWeek()).willThrow(new RuntimeException("DB 장애"));
+        given(weeklyFeaturedIngredientProvider.getOrPickThisWeek()).willThrow(new RuntimeException("DB 장애"));
         given(shoppingProductRepository.findAllByKeywordIdIn(List.of(1L))).willReturn(List.of());
 
         ShoppingCategoryResponseDto response = shoppingCategoryService.getCategories();
@@ -243,7 +243,7 @@ class ShoppingCategoryServiceTest {
         ShoppingKeyword porkBelly = tab(1L, Category.MEAT, 1, "삼겹살");
         ShoppingKeyword zucchini = candidateOnly(50L, "애호박");
         given(shoppingKeywordRepository.findTabsByCategoryIn(ShoppingPolicy.CATEGORIES)).willReturn(List.of(porkBelly));
-        given(weeklyFeaturedIngredientService.getOrPickThisWeek()).willReturn(Optional.of(weekly(zucchini)));
+        given(weeklyFeaturedIngredientProvider.getOrPickThisWeek()).willReturn(Optional.of(weekly(zucchini)));
         given(shoppingProductRepository.findAllByKeywordIdIn(List.of(1L))).willReturn(List.of());
 
         ShoppingCategoryResponseDto response = shoppingCategoryService.getCategories();

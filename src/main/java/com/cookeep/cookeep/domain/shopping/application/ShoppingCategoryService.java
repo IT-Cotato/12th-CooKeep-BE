@@ -22,7 +22,7 @@ import java.util.Optional;
 
 /**
  * 장보기 카테고리 섹션 조회
- * 트랜잭션을 붙이지 않는다. 이유는 WeeklyFeaturedIngredientService 참고.
+ * 트랜잭션을 붙이지 않는다. 이유는 WeeklyFeaturedIngredientProvider 참고.
  */
 @Slf4j
 @Service
@@ -31,7 +31,7 @@ public class ShoppingCategoryService {
 
     private final ShoppingKeywordRepository shoppingKeywordRepository;
     private final ShoppingProductRepository shoppingProductRepository;
-    private final WeeklyFeaturedIngredientService weeklyFeaturedIngredientService;
+    private final WeeklyFeaturedIngredientProvider weeklyFeaturedIngredientProvider;
 
     /**
      * 카테고리 4개 → 탭 → 탭별 상품(최대 10개)
@@ -79,7 +79,7 @@ public class ShoppingCategoryService {
     private Optional<Long> findThisWeekKeywordId() {
         Optional<WeeklyFeaturedIngredient> weekly;
         try {
-            weekly = weeklyFeaturedIngredientService.getOrPickThisWeek();
+            weekly = weeklyFeaturedIngredientProvider.getOrPickThisWeek();
         } catch (RuntimeException e) {
             log.warn("[장보기 카테고리] 이번 주 재료 확인 실패로 예비 교체 없이 응답", e);
             return Optional.empty();

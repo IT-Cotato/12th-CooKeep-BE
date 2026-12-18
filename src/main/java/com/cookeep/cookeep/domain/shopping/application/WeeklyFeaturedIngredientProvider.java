@@ -31,7 +31,7 @@ import java.util.Optional;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class WeeklyFeaturedIngredientService {
+public class WeeklyFeaturedIngredientProvider {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 

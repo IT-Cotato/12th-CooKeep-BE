@@ -19,19 +19,19 @@ import java.util.Optional;
  * 이번 주 재료 섹션 조회
  * - 데이터 없음 → ingredient null, products [] (에러 아님)
  * - DB 장애 등 예외는 잡지 않는다(500)
- * 트랜잭션을 붙이지 않는다. 이유는 WeeklyFeaturedIngredientService 참고.
+ * 트랜잭션을 붙이지 않는다. 이유는 WeeklyFeaturedIngredientProvider 참고.
  */
 @Service
 @RequiredArgsConstructor
 public class ShoppingWeeklySectionService {
 
-    private final WeeklyFeaturedIngredientService weeklyFeaturedIngredientService;
+    private final WeeklyFeaturedIngredientProvider weeklyFeaturedIngredientProvider;
     private final ShoppingProductRepository shoppingProductRepository;
 
     public WeeklyFeaturedIngredientResponseDto getWeeklyIngredient() {
-        LocalDate weekStart = weeklyFeaturedIngredientService.currentWeekStart();
+        LocalDate weekStart = weeklyFeaturedIngredientProvider.currentWeekStart();
 
-        Optional<WeeklyFeaturedIngredient> weekly = weeklyFeaturedIngredientService.getOrPick(weekStart);
+        Optional<WeeklyFeaturedIngredient> weekly = weeklyFeaturedIngredientProvider.getOrPick(weekStart);
         if (weekly.isEmpty()) {
             return WeeklyFeaturedIngredientResponseDto.empty(weekStart);
         }

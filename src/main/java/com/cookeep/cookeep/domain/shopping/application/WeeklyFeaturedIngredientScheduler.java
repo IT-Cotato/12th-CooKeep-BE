@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class WeeklyFeaturedIngredientScheduler {
 
-    private final WeeklyFeaturedIngredientService weeklyFeaturedIngredientService;
+    private final WeeklyFeaturedIngredientProvider weeklyFeaturedIngredientProvider;
 
     /**
      * 매주 월요일 00:02에 이번 주 재료를 뽑는다.
@@ -20,7 +20,7 @@ public class WeeklyFeaturedIngredientScheduler {
     @Scheduled(cron = "0 2 0 * * MON", zone = "Asia/Seoul")
     public void pickThisWeek() {
         try {
-            weeklyFeaturedIngredientService.getOrPickThisWeek();
+            weeklyFeaturedIngredientProvider.getOrPickThisWeek();
         } catch (Exception e) {
             log.error("[이번 주 재료] 스케줄러 선정 실패", e);
         }

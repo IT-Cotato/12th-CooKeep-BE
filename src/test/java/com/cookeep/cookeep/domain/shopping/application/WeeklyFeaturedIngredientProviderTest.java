@@ -29,12 +29,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
-class WeeklyFeaturedIngredientServiceTest {
+class WeeklyFeaturedIngredientProviderTest {
 
     private static final LocalDate WEEK_START = LocalDate.of(2026, 12, 21);
 
     @InjectMocks
-    private WeeklyFeaturedIngredientService service;
+    private WeeklyFeaturedIngredientProvider provider;
 
     @Mock
     private WeeklyFeaturedIngredientRepository weeklyFeaturedIngredientRepository;
@@ -55,7 +55,7 @@ class WeeklyFeaturedIngredientServiceTest {
         given(weeklyFeaturedIngredientRepository.findWithKeywordByWeekStartDate(WEEK_START))
                 .willReturn(Optional.of(existing));
 
-        Optional<WeeklyFeaturedIngredient> result = service.getOrPick(WEEK_START);
+        Optional<WeeklyFeaturedIngredient> result = provider.getOrPick(WEEK_START);
 
         assertThat(result).containsSame(existing);
         verifyNoInteractions(picker, shoppingProductRepository, shoppingKeywordRepository);
@@ -80,7 +80,7 @@ class WeeklyFeaturedIngredientServiceTest {
         given(weeklyFeaturedIngredientRepository.saveAndFlush(any()))
                 .willAnswer(invocation -> invocation.getArgument(0));
 
-        Optional<WeeklyFeaturedIngredient> result = service.getOrPick(WEEK_START);
+        Optional<WeeklyFeaturedIngredient> result = provider.getOrPick(WEEK_START);
 
         ArgumentCaptor<WeeklyFeaturedIngredient> captor = ArgumentCaptor.forClass(WeeklyFeaturedIngredient.class);
         verify(weeklyFeaturedIngredientRepository).saveAndFlush(captor.capture());
@@ -104,7 +104,7 @@ class WeeklyFeaturedIngredientServiceTest {
         given(weeklyFeaturedIngredientRepository.saveAndFlush(any()))
                 .willThrow(new DataIntegrityViolationException("Duplicate entry"));
 
-        Optional<WeeklyFeaturedIngredient> result = service.getOrPick(WEEK_START);
+        Optional<WeeklyFeaturedIngredient> result = provider.getOrPick(WEEK_START);
 
         assertThat(result).containsSame(savedByOther);
     }
@@ -118,7 +118,7 @@ class WeeklyFeaturedIngredientServiceTest {
         given(weeklyFeaturedIngredientRepository.findPicksBetween(any(), any())).willReturn(List.of());
         given(picker.pick(List.of(), List.of())).willReturn(Optional.empty());
 
-        Optional<WeeklyFeaturedIngredient> result = service.getOrPick(WEEK_START);
+        Optional<WeeklyFeaturedIngredient> result = provider.getOrPick(WEEK_START);
 
         assertThat(result).isEmpty();
         verify(weeklyFeaturedIngredientRepository, never()).saveAndFlush(any());

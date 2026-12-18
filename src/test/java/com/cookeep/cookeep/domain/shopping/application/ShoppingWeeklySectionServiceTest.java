@@ -37,7 +37,7 @@ class ShoppingWeeklySectionServiceTest {
     private ShoppingWeeklySectionService service;
 
     @Mock
-    private WeeklyFeaturedIngredientService weeklyFeaturedIngredientService;
+    private WeeklyFeaturedIngredientProvider weeklyFeaturedIngredientProvider;
 
     @Mock
     private ShoppingProductRepository shoppingProductRepository;
@@ -46,8 +46,8 @@ class ShoppingWeeklySectionServiceTest {
     @DisplayName("이번 주 재료와 그 상품을 최대 10개까지 순서대로 내려준다")
     void returnsIngredientAndProducts() {
         ShoppingKeyword zucchini = keyword(41L, "애호박");
-        given(weeklyFeaturedIngredientService.currentWeekStart()).willReturn(WEEK_START);
-        given(weeklyFeaturedIngredientService.getOrPick(WEEK_START)).willReturn(Optional.of(weekly(zucchini)));
+        given(weeklyFeaturedIngredientProvider.currentWeekStart()).willReturn(WEEK_START);
+        given(weeklyFeaturedIngredientProvider.getOrPick(WEEK_START)).willReturn(Optional.of(weekly(zucchini)));
 
         List<ShoppingProduct> twelveProducts = new ArrayList<>();
         for (int order = 1; order <= 12; order++) {
@@ -67,8 +67,8 @@ class ShoppingWeeklySectionServiceTest {
     @Test
     @DisplayName("상품이 등록된 재료가 없어 이번 주 재료가 없으면 에러 없이 빈 섹션으로 응답한다")
     void returnsEmptyWhenNoIngredient() {
-        given(weeklyFeaturedIngredientService.currentWeekStart()).willReturn(WEEK_START);
-        given(weeklyFeaturedIngredientService.getOrPick(WEEK_START)).willReturn(Optional.empty());
+        given(weeklyFeaturedIngredientProvider.currentWeekStart()).willReturn(WEEK_START);
+        given(weeklyFeaturedIngredientProvider.getOrPick(WEEK_START)).willReturn(Optional.empty());
 
         WeeklyFeaturedIngredientResponseDto response = service.getWeeklyIngredient();
 
@@ -81,8 +81,8 @@ class ShoppingWeeklySectionServiceTest {
     @Test
     @DisplayName("DB 장애 같은 예외는 잡지 않고 그대로 던진다(500으로 드러냄)")
     void propagatesUnexpectedErrors() {
-        given(weeklyFeaturedIngredientService.currentWeekStart()).willReturn(WEEK_START);
-        given(weeklyFeaturedIngredientService.getOrPick(WEEK_START))
+        given(weeklyFeaturedIngredientProvider.currentWeekStart()).willReturn(WEEK_START);
+        given(weeklyFeaturedIngredientProvider.getOrPick(WEEK_START))
                 .willThrow(new DataAccessResourceFailureException("DB 장애"));
 
         assertThatThrownBy(() -> service.getWeeklyIngredient())
