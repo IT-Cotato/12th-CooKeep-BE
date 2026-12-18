@@ -20,4 +20,14 @@ public interface ShoppingKeywordRepository extends JpaRepository<ShoppingKeyword
             ORDER BY k.displayOrder ASC
             """)
     List<ShoppingKeyword> findTabsByCategoryIn(@Param("categories") Collection<Category> categories);
+
+    // 카테고리의 예비 키워드(id 순). 이번 주 재료와 겹치는 탭을 대신함
+    @Query("""
+            SELECT k
+            FROM ShoppingKeyword k
+            WHERE k.category = :category
+              AND k.isReserve = true
+            ORDER BY k.id ASC
+            """)
+    List<ShoppingKeyword> findReservesByCategory(@Param("category") Category category);
 }
