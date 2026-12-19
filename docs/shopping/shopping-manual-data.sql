@@ -48,6 +48,10 @@ WHERE k.display_name = '{재료 이름}'
 --     - 재료 이름이 틀렸거나 그 재료에 API 상품이 있으면 INSERT가
 --       ERROR 1048 'shopping_keyword_id' cannot be null 로 실패한다. 이때는 ROLLBACK 한다(DELETE도 취소된다).
 -- =====================================================================
+-- Workbench safe update 모드에서 DELETE가 막히지 않게 잠시 끈다 (끝에서 원래 값으로 되돌린다)
+SET @OLD_SQL_SAFE_UPDATES = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
 START TRANSACTION;
 
 DELETE p
@@ -70,18 +74,24 @@ FROM (
     UNION ALL SELECT 3,                  '{alt}',                 '{img src}',              '{href}'
 ) v;
 
--- 에러 없이 끝났으면 COMMIT, 에러가 났으면 ROLLBACK 한다.
+-- 에러 없이 끝났으면 COMMIT, 에러가 났으면 ROLLBACK 한 뒤 아래 SET 줄로 safe update 설정을 되돌린다.
 COMMIT;
+SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;
 
 
 -- =====================================================================
 -- [2] 재료 하나의 수동 상품 전부 삭제
 -- =====================================================================
+SET @OLD_SQL_SAFE_UPDATES = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
 DELETE p
 FROM shopping_products p
 JOIN shopping_keywords k ON k.shopping_keyword_id = p.shopping_keyword_id
 WHERE k.display_name = '{재료 이름}'
   AND p.source = 'MANUAL';
+
+SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;
 
 
 -- =====================================================================

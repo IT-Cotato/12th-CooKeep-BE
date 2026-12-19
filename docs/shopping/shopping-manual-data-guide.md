@@ -71,14 +71,14 @@ python3 docs/shopping/shopping_tags_to_sql.py 태그파일.txt -o shopping-produ
 - 별도 설치 없이 macOS 기본 `python3`로 실행된다.
 - 다음 경우에는 SQL을 만들지 않고, 몇 번째 줄이 왜 틀렸는지 알려 준다.
   - href가 파트너스 링크(`https://link.coupang.com/...`)가 아님. 일반 쿠팡 URL은 수익이 잡히지 않는다.
-  - alt(상품명)가 비어 있음, 태그가 잘림, 블로그용 태그가 아님
+  - alt(상품명)가 비어 있음, 태그가 잘림, 블로그용 태그가 아님, 재료 아래에서 상품을 하나도 읽지 못함
   - 한 재료에 상품이 10개를 넘음, 같은 상품 링크가 중복됨, 같은 재료 이름이 두 번 나옴
 - 따옴표(`'`), 백슬래시(`\`), `&amp;` 같은 HTML 엔티티는 변환기가 알아서 처리한다.
 - 변환이 끝나면 재료별 상품 수를 출력한다. 5개 미만인 재료는 표시된다.
 
 ### 3-3. SQL 실행
 1. **어느 DB에 접속했는지 먼저 확인한다.** 순서는 dev에서 실행해 확인한 뒤 운영이다.
-2. 만든 SQL 파일 전체를 실행한다. 파일 전체가 트랜잭션 하나라서, 모두 성공하면 마지막 `COMMIT`으로 한 번에 반영된다.
+2. 만든 SQL 파일 전체를 **아래 표의 권장 방법(배치 실행)으로** 실행한다. 파일 전체가 트랜잭션 하나라서, 모두 성공하면 마지막 `COMMIT`으로 한 번에 반영된다.
 3. 파일 안의 동작:
    - 파일에 있는 재료마다 수동(`MANUAL`) 상품을 **모두 지우고 파일 내용대로 다시 넣는다.**
    - 파일에 없는 재료와 API 상품은 건드리지 않는다.
@@ -91,9 +91,16 @@ python3 docs/shopping/shopping_tags_to_sql.py 태그파일.txt -o shopping-produ
 | `ERROR 1048 Column 'shopping_keyword_id' cannot be null` | 재료 이름이 틀렸거나, 그 재료에 이미 API 상품이 있음 | 이름을 `[0] 0-1`과 비교해 고친다. API 상품이 있는 재료(`[0] 0-2`)는 파일에서 뺀다 |
 | `ERROR 1062 Duplicate entry` | 생성된 SQL을 손으로 고쳐 순서가 겹침 | 생성된 SQL은 고치지 말고 태그 파일을 고쳐 다시 변환한다 |
 
-- 터미널 `mysql` 클라이언트는 에러가 나면 멈추고, 연결이 끊기면서 자동으로 롤백된다.
-- **MySQL Workbench는 'Continue on SQL script error' 옵션이 꺼져 있어야 한다.** 기본값은 꺼짐이다. 켜져 있으면 에러를 건너뛰고 `COMMIT`까지 실행되어, 일부 재료만 지워진 채로 반영될 수 있다.
-- 생성된 SQL은 Workbench safe update 모드 때문에 DELETE가 막히지 않도록, 그 연결에서만 `SQL_SAFE_UPDATES = 0`을 설정한다.
+**실행 방법에 따라 에러 시 동작이 다르다.** 에러에서 멈추는 방법으로만 실행한다.
+| 실행 방법 | 에러가 나면 | 사용 |
+|---|---|---|
+| 터미널 배치 실행: `mysql --default-character-set=utf8mb4 -h <호스트> -u <사용자> -p <DB> < shopping-products.sql` | 그 자리에서 멈추고, 연결이 끊기면서 자동 롤백 | **권장** |
+| MySQL Workbench 스크립트 실행 ('Continue on SQL script error' 꺼짐) | 그 자리에서 멈춤. 연결은 열려 있으므로 직접 `ROLLBACK;` | 가능 |
+| `mysql` 대화형 `SOURCE shopping-products.sql`, SQL 붙여 넣기 | **멈추지 않고** 다음 문장과 `COMMIT`까지 실행됨 | 사용 금지 |
+
+- 배치 실행에 `--force` 옵션을 붙이지 않는다. 붙이면 에러를 건너뛰고 끝까지 실행한다.
+- Workbench의 'Continue on SQL script error'는 기본값이 꺼짐이다. 켜져 있으면 대화형 실행과 같은 문제가 생겨, 일부 재료만 지워진 채로 반영될 수 있다.
+- 생성된 SQL은 Workbench safe update 모드 때문에 DELETE가 막히지 않도록 `SQL_SAFE_UPDATES`를 잠시 끄고, 끝에서 원래 값으로 되돌린다. **Workbench에서 에러로 멈췄다면** `ROLLBACK;` 뒤에 파일 맨 아래의 `SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;`를 직접 실행한다. 그래야 같은 연결에서 이어서 하는 다른 작업이 safe update 보호를 잃지 않는다. 템플릿 `[1]`, `[2]`도 같은 방식이다.
 
 ### 3-4. 확인
 - 템플릿 `[4] 4-2`: 재료별 상품 수

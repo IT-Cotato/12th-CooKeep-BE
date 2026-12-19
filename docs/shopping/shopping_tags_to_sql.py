@@ -165,6 +165,9 @@ def validate(sections, errors):
         if len(section.name) > MAX_LENGTH["display_name"]:
             errors.append(f"[{section.name}] {section.line}번째 줄: 재료 이름이 너무 김")
 
+        if section.html_lines and not section.products:
+            # 주석만 있는 등 태그 줄은 있는데 상품을 하나도 읽지 못한 경우 (빈 INSERT가 만들어지는 것을 막는다)
+            errors.append(f"[{section.name}] {section.line}번째 줄: 읽은 상품이 하나도 없음 (블로그용 태그가 맞는지 확인)")
         if len(section.products) > MAX_PRODUCTS_PER_KEYWORD:
             errors.append(f"[{section.name}] 상품이 {len(section.products)}개 (최대 {MAX_PRODUCTS_PER_KEYWORD}개)")
 
@@ -211,11 +214,14 @@ def build_sql(sections, input_name):
     out.append(f"-- 재료 {len(sections)}개, 상품 {total}개")
     out.append("--")
     out.append("-- 파일에 있는 재료마다 수동(MANUAL) 상품을 모두 지우고 다시 넣는다. 파일에 없는 재료는 건드리지 않는다.")
-    out.append("-- 전체가 트랜잭션 하나다. 중간에 에러가 나면 그 자리에서 멈추고, ROLLBACK 하면 아무것도 바뀌지 않는다.")
+    out.append("-- 전체가 트랜잭션 하나다. 배치 실행(mysql ... < 파일, --force 없이)은 에러가 나면 그 자리에서 멈추고 롤백된다.")
+    out.append("-- 대화형 SOURCE나 붙여 넣기로 실행하지 않는다. 에러 뒤에도 다음 문장과 COMMIT이 실행된다.")
     out.append("--   ERROR 1048 'shopping_keyword_id' cannot be null → 재료 이름이 틀렸거나 그 재료에 API 상품이 있음")
     out.append("--   ERROR 1062 Duplicate entry → 같은 재료 블록이 두 번 실행됨 (생성기를 거치지 않고 고친 경우)")
     out.append("")
-    out.append("-- Workbench safe update 모드에서 DELETE가 막히지 않게 이 연결에서만 끈다")
+    out.append("-- Workbench safe update 모드에서 DELETE가 막히지 않게 잠시 끄고, 끝에서 원래 값으로 되돌린다")
+    out.append("-- (에러로 멈췄다면 ROLLBACK 뒤에 맨 아래 SET SQL_SAFE_UPDATES 줄을 직접 실행한다)")
+    out.append("SET @OLD_SQL_SAFE_UPDATES = @@SQL_SAFE_UPDATES;")
     out.append("SET SQL_SAFE_UPDATES = 0;")
     out.append("")
     out.append("START TRANSACTION;")
@@ -258,6 +264,8 @@ def build_sql(sections, input_name):
     out.append("HAVING COUNT(p.shopping_product_id) <> e.expected;")
     out.append("")
     out.append("COMMIT;")
+    out.append("")
+    out.append("SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;")
     out.append("")
     return "\n".join(out)
 
