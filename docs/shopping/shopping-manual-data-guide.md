@@ -110,6 +110,7 @@ python3 docs/shopping/shopping_tags_to_sql.py 태그파일.txt -o shopping-produ
 ### 3-5. 상품 내리기
 - 일부 상품만 내릴 때: 태그 파일에서 그 태그를 지우고 다시 변환해 실행한다. 순서는 자동으로 당겨진다.
 - 한 재료의 상품을 전부 내릴 때: 템플릿 `[2]`를 실행한다. 태그 파일에서도 그 재료를 지운다. 변환기는 태그가 없는 재료를 거부한다. 탭은 그대로 남고 `products: []`가 된다.
+- **그 재료가 이번 주 재료라면 상품을 전부 내리지 않는다.** 이번 주 재료는 한 번 정해지면 그 주 동안 바뀌지 않아서, 남은 기간 내내 재료 이름만 보이고 상품은 비어서 나간다. 품절 등으로 바꿔야 하면 `[1]`로 다른 상품으로 교체한다. 꼭 전부 내려야 하면 4장의 다시 뽑기 SQL을 함께 실행한다.
 
 ## 4. 이번 주 재료와의 관계
 
@@ -123,6 +124,19 @@ python3 docs/shopping/shopping_tags_to_sql.py 태그파일.txt -o shopping-produ
 - **처음 215개 상태**에서는 1순위 재료가 없다(모두 5개). 그래서 2순위, 즉 후보 62개 중 상품이 있는 **탭 재료 25개**에서 매주 뽑힌다. 2순위로 뽑을 때마다 서버에 경고 로그가 남는데, 의도한 상황이라 문제는 없다.
 - 그 주 재료가 정해진 뒤에 상품을 추가하면 다음 주 선정부터 반영된다. 단, 그 주가 4번 상황으로 비어 있었다면 다음 조회 때 바로 다시 뽑는다.
 - 같은 재료가 최근 4주 안에 뽑혔으면 되도록 피한다.
+- 그 주 재료는 처음 뽑을 때만 상품 유무를 확인한다. 그 뒤에 상품을 전부 내려도 그 주 동안은 같은 재료가 유지된다(3-5 참고).
+- **이번 주 재료 다시 뽑기**: 그 주 행을 지우면 다음 조회 때 상품이 있는 재료 중에서 새로 뽑는다. 상품을 전부 내린 재료는 후보에서 빠진다.
+  ```sql
+  -- 이번 주 재료 확인
+  SELECT w.week_start_date, k.display_name
+  FROM weekly_featured_ingredients w
+  JOIN shopping_keywords k ON k.shopping_keyword_id = w.shopping_keyword_id
+  ORDER BY w.week_start_date DESC
+  LIMIT 1;
+
+  -- 그 주 행 삭제 (날짜는 위에서 확인한 이번 주 월요일)
+  DELETE FROM weekly_featured_ingredients WHERE week_start_date = 'YYYY-MM-DD';
+  ```
 
 ## 5. 1인분 장보기 링크 등록 절차
 
