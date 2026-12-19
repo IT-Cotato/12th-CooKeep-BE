@@ -152,5 +152,47 @@ python3 docs/shopping/shopping_tags_to_sql.py 태그파일.txt -o shopping-produ
 
 - **실행할 DB를 먼저 확인한다**(로컬 / dev / 운영). 운영에서 실행하기 전에 dev에서 같은 SQL을 먼저 돌려 본다.
 - DB 클라이언트의 문자셋은 `utf8mb4`여야 한다. 아니면 한글 상품명이 깨진다.
-- `shopping_keywords`(재료 80개)와 `weekly_featured_ingredients`(주차별 선정 결과)는 수동으로 고치지 않는다.
+- `shopping_keywords`(재료 80개)와 `weekly_featured_ingredients`(주차별 선정 결과)는 수동으로 고치지 않는다. 예외는 4장의 "이번 주 재료 다시 뽑기"(그 주 행 삭제) 하나다.
 - API 단계가 되면 수집기가 재료 단위로 수동 상품을 지우고 API 상품으로 바꾼다. 그 뒤로 그 재료에는 수동 상품을 넣지 않는다. 넣으려 하면 변환기 SQL이 `ERROR 1048`로 막는다.
+
+## 7. V15 마이그레이션이 배포 중 실패했을 때
+
+V15는 테이블 4개 생성(`CREATE TABLE IF NOT EXISTS`)과 재료 80행 시드(`INSERT ... SELECT` 한 문장)로 되어 있다. MySQL은 DDL을 롤백하지 못하므로, 배포 중 실패하면 Flyway가 V15를 실패로 남겨 서버가 뜨지 않을 수 있다. **어떤 상태에서 멈췄는지 먼저 확인하고, 상태에 맞는 방법으로 복구한다.** dev에서 먼저 겪게 되므로 운영 배포 전에 정리된다.
+
+### 7-1. 상태 확인
+```sql
+-- (1) Flyway 기록: 행 없음 / success = 0 / success = 1
+SELECT version, success, installed_on FROM flyway_schema_history WHERE version = '15';
+
+-- (2) 테이블: 있는 테이블 목록
+SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE()
+  AND table_name IN ('shopping_keywords', 'shopping_products', 'weekly_featured_ingredients', 'shopping_banners');
+
+-- (3) 시드와 운영 데이터 (테이블이 있을 때만)
+SELECT (SELECT COUNT(*) FROM shopping_keywords)           AS keywords,   -- 0 또는 80만 가능 (한 문장이라 중간값 없음)
+       (SELECT COUNT(*) FROM shopping_products)           AS products,   -- 0이어야 함
+       (SELECT COUNT(*) FROM weekly_featured_ingredients) AS weekly,     -- 0이어야 함
+       (SELECT COUNT(*) FROM shopping_banners)            AS banners;    -- 0이어야 함
+```
+
+### 7-2. 상태별 복구
+| 상태 | 판단 | 복구 |
+|---|---|---|
+| A. 기록 `success = 1` | 정상 적용됨 | 할 일 없음. 다른 원인을 찾는다 |
+| B. 기록이 없거나 `success = 0`, `keywords = 0` | 시드 전에 실패 (테이블 일부만 생성됐을 수 있음) | 에러 로그로 원인을 고친다 → `success = 0` 행이 있으면 지운다 → 재시작. 있는 테이블은 건너뛰고 나머지와 시드가 실행된다 |
+| C. 기록이 없거나 `success = 0`, `keywords = 80` | 시드까지 들어간 뒤 기록 전에 중단 | **그대로 재시작하면 `ERROR 1062`로 다시 실패한다.** 아래처럼 4개 테이블을 지우고 기록을 정리한 뒤 재시작한다 |
+
+```sql
+-- 상태 B: 실패 기록만 지운다
+DELETE FROM flyway_schema_history WHERE version = '15' AND success = 0;
+
+-- 상태 C: 7-1 (3)에서 products·weekly·banners가 모두 0인지 확인한 뒤 실행한다
+--         (서버가 한 번도 뜨지 않았으므로 운영 데이터는 없어야 정상이다)
+DROP TABLE weekly_featured_ingredients, shopping_products, shopping_banners, shopping_keywords;
+DELETE FROM flyway_schema_history WHERE version = '15' AND success = 0;
+```
+
+- 재시작 후 `success = 1`과 `keywords = 80`을 다시 확인한다.
+- `IF NOT EXISTS`는 이미 있는 테이블의 구조가 맞는지는 보지 않는다. 다만 MySQL 8.0부터 `CREATE TABLE`은 원자적이라서 V15가 만든 테이블이 반쯤 만들어진 상태로 남지는 않는다. 같은 이름의 테이블을 다른 곳에서 만들었을 가능성이 있다면 `SHOW CREATE TABLE`로 V15와 비교한다.
+- 임시 MySQL 8.4에서 확인한 결과: 상태 C에서 그대로 다시 실행하면 `1062`로 실패하고(중복 행은 들어가지 않음), 테이블을 지운 뒤 다시 실행하면 80행이 정상으로 들어간다. 상태 B(테이블만 있고 시드 없음)에서 다시 실행해도 80행이 들어간다.
