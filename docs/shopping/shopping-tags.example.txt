@@ -1,0 +1,8 @@
+# 다짐육
+<a href="https://link.coupang.com/a/EXAMPLE1" target="_blank" referrerpolicy="unsafe-url"><img src="https://image1.coupangcdn.com/image/affiliate/banner/example1@2x.jpg" alt="한돈 돼지고기 다짐육 300g" width="120" height="240"></a>
+<a href="https://link.coupang.com/a/EXAMPLE2" target="_blank" referrerpolicy="unsafe-url"><img src="https://image1.coupangcdn.com/image/affiliate/banner/example2@2x.jpg" alt="Mom's 다짐육 500g &amp; 소분팩" width="120" height="240"></a>
+
+# 항정살
+<a href="https://link.coupang.com/a/EXAMPLE3" target="_blank" referrerpolicy="unsafe-url">
+  <img src="https://image1.coupangcdn.com/image/affiliate/banner/example3@2x.jpg" alt="국내산 항정살 구이용 400g" width="120" height="240">
+</a>
